@@ -1,8 +1,8 @@
 [package]
 name = "pr-monitor"
 version.workspace = true
+publish = false
 edition.workspace = true
-license.workspace = true
 
 [lib]
 name = "pr_monitor_lib"
