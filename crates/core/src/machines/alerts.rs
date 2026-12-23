@@ -258,7 +258,7 @@ impl Alerts {
                 raised.push(Raised {
                     machine: state.machine.name.clone(),
                     problem,
-                    percent: percent.map(|value| value as u8),
+                    percent: percent.map(|value| value.round() as u8),
                 });
             };
 
