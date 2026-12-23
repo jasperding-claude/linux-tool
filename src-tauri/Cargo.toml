@@ -13,6 +13,7 @@ name = "pr-monitor"
 path = "src/main.rs"
 
 [dependencies]
+keyring = "4.2"
 pr-monitor-core = { path = "../crates/core" }
 tauri.workspace = true
 [build-dependencies]
