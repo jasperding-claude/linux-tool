@@ -100,7 +100,7 @@ impl Icon {
             return Ok(image);
         }
         let mut rgba = image.rgba().to_vec();
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel[..3].copy_from_slice(&colour);
         }
         Ok(Image::new_owned(rgba, image.width(), image.height()))
@@ -297,8 +297,18 @@ mod tests {
         ] {
             let image = icon.image().unwrap();
             assert_eq!((image.width(), image.height()), (44, 44));
-            assert!(image.rgba().chunks_exact(4).any(|pixel| pixel[3] == 0));
-            assert!(image.rgba().chunks_exact(4).any(|pixel| pixel[3] == 255));
+            assert!(image
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] == 0));
+            assert!(image
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel[3] == 255));
         }
     }
 }
