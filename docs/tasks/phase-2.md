@@ -89,7 +89,8 @@ agent 只读：协议中没有任何能改变机器状态的请求。
 **登记**：agent 以专用的低权限用户运行，通常无权进入 runner 的主目录。因此由 root 执行一次登记，把名称和路径写入 agent 配置，常驻进程只需读取 `/proc`。
 - `pr-monitor-agent runner add <目录>`：读取 `.runner`，保存名称、GitHub 地址、目录。同一目录再次添加则更新。
 - `pr-monitor-agent runner list`、`runner remove <目录>`。
-- `pr-monitor-agent runner scan`：从 `/proc` 中正在运行的 `Runner.Listener` 找出目录，逐一登记并打印结果。
+- `pr-monitor-agent runner scan`：从 `/proc` 中正在运行的 `Runner.Listener` 找出目录，逐一登记并打印结果。没有找到 runner 时返回 0，读写出错返回非零；个别 `.runner` 读不到时登记目录、名称留空，并给出警告。
+- 配置为 `/etc/pr-monitor-agent/config.json`，权限 0644，原子写入；`--config <路径>` 可改。
 - 登记变更后，常驻进程在 10 秒内生效，无需重启。
 - 发现正在运行但未登记的 `Runner.Listener` 时，仍以「未登记」列出其目录并照常统计。
 

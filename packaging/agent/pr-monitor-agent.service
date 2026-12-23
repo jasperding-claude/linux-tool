@@ -1,0 +1,35 @@
+[Unit]
+Description=PR Monitor host and runner sampler
+
+[Service]
+ExecStart=/usr/local/bin/pr-monitor-agent serve
+User=pr-monitor-agent
+Group=pr-monitor
+RuntimeDirectory=pr-monitor-agent
+RuntimeDirectoryMode=0750
+UMask=0117
+Restart=on-failure
+RestartSec=3s
+
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# Allow libc to fall back to older calls on systems with older syscall lists.
+SystemCallErrorNumber=ENOSYS
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+# Leave headroom above 50 MiB and 2% of one core for history queries and
+# process bursts, but keep a runaway sampler from starving CI jobs.
+MemoryMax=256M
+CPUQuota=25%
+
+[Install]
+WantedBy=multi-user.target
