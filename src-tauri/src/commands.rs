@@ -1,9 +1,9 @@
 //! Commands for the user interface. No command returns the token.
 
 use crate::notice;
-use pr_monitor_core::machines::{History, MachineState, Machines};
+use pr_monitor_core::machines::{History, JobLink, MachineState, Machines};
 use pr_monitor_core::{github_link, App, AppError, AppState, JobLog, RepoId, Settings};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -123,4 +123,10 @@ pub async fn get_machine_history(
     machines
         .get_machine_history(&id, from, to, max_points)
         .await
+}
+
+/// Latest job associations, independent of the PR event stream.
+#[tauri::command]
+pub fn get_job_links(links: State<'_, Mutex<Vec<JobLink>>>) -> Vec<JobLink> {
+    links.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }

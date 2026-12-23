@@ -193,3 +193,8 @@ export interface History {
     points: { time: number; state: RunnerState | null; cpu: Stat | null; memory_max: number | null }[];
   }[];
 }
+
+export type JobLink = { repo: RepoId; number: number; job_id: number } & (
+  | { kind: 'ambiguous'; count: number }
+  | { kind: 'matched'; machine_id: string; directory: string; stale: boolean; reverse: boolean }
+);

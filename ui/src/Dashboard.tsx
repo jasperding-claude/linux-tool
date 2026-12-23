@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import * as api from './api';
+import { MachineLink, useNavigation } from './JobLinks';
 import { useNow } from './hooks';
 import { AddRepoForm, Notices, StatusBadge } from './parts';
 import { PrDetail } from './PrDetail';
@@ -11,7 +12,8 @@ interface Target { repo: RepoId; number: number }
 export function Dashboard({ state, onOpenSettings }: { state: AppState; onOpenSettings: () => void }) {
   const { repos, overall } = state.monitor;
   const [selected, setSelected] = useState<string | null>(null);
-  const [target, setTarget] = useState<Target | null>(null);
+  const { page, back } = useNavigation();
+  const [target, setTarget] = useState<Target | null>(page.view === 'pr' ? page.target ?? null : null);
   const now = useNow(repos.some((repo) => repo.prs.some((pr) => pr.runs.some((run) => run.status === 'running'))));
 
   // The selected repository may have been removed.
@@ -58,7 +60,7 @@ export function Dashboard({ state, onOpenSettings }: { state: AppState; onOpenSe
           ? (
             <PrDetail
               key={`${repoKey(target.repo)}#${target.number}`}
-              repo={target.repo} number={target.number} now={now} onBack={() => setTarget(null)}
+              repo={target.repo} number={target.number} now={now} onBack={() => setTarget(null)} returnToSource={back}
               pr={repos.find((repo) => repoKey(repo.repo) === repoKey(target.repo))?.prs
                 .find((pr) => pr.number === target.number)}
             />
@@ -101,6 +103,11 @@ function PrList({ repos, onlyMine, now, onOpen }: {
             <button type="button" onClick={() => onOpen({ repo, number: pr.number })}>
               <PrRow repo={repo} pr={pr} now={now} />
             </button>
+            <div className="toolbar">
+              {pr.runs.flatMap((run) => run.jobs ?? []).map((job) => (
+                <MachineLink key={job.id} repo={repo} job={job} list />
+              ))}
+            </div>
           </li>
         ))}
       </ul>

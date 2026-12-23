@@ -30,8 +30,8 @@ export function Notices({ state }: { state: AppState }) {
   );
 }
 
-export function Disclosure({ summary, initiallyOpen, children }: {
-  summary: ReactNode; initiallyOpen: boolean; children: ReactNode;
+export function Disclosure({ summary, initiallyOpen, children, action }: {
+  summary: ReactNode; action?: ReactNode; initiallyOpen: boolean; children: ReactNode;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   const id = useId();
@@ -41,6 +41,7 @@ export function Disclosure({ summary, initiallyOpen, children }: {
         <span className="arrow" aria-hidden="true">{open ? '▾' : '▸'}</span>
         {summary}
       </button>
+      {action}
       <div id={id} className="content" hidden={!open}>{open && children}</div>
     </div>
   );

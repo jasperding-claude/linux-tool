@@ -171,3 +171,22 @@ fn retries_coarse_agent_pages_without_advancing() {
     assert_eq!(page.from, retry.from);
     assert!(retry.to < page.to);
 }
+
+#[test]
+fn job_host_and_runner_share_half_open_desktop_window() {
+    let mut cache = Cache::default();
+    add(&mut cache, &[0, 10000, 20000, 30000]);
+    let h = cache.range(13000, 33000, 3000, 360);
+    assert_eq!(
+        h.host.iter().map(|p| p.time).collect::<Vec<_>>(),
+        [13000, 23000]
+    );
+    assert_eq!(
+        h.runners[0]
+            .points
+            .iter()
+            .map(|p| p.time)
+            .collect::<Vec<_>>(),
+        [13000, 23000]
+    );
+}

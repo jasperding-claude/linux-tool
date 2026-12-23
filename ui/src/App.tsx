@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { Activity, useLayoutEffect, useRef, useState } from 'react';
 import type { AppState } from './types';
-import { useAppState } from './hooks';
+import { NavigationContext, type Page } from './JobLinks';
+import { useAppState, useJobLinks, useMachines } from './hooks';
 import { Machines } from './Machines';
 import { Dashboard } from './Dashboard';
 import { SettingsPage } from './SettingsPage';
@@ -8,17 +9,44 @@ import { TokenPage } from './TokenPage';
 
 export function App() {
   const { state, failed } = useAppState();
-  const [machines, setMachines] = useState(false);
+  const fleet = useMachines();
+  const links = useJobLinks();
+  const [pages, setPages] = useState<Page[]>([{ view: 'pr' }]);
+  const machines = pages[pages.length - 1].view === 'machine';
+  const sources = useRef<HTMLElement[]>([]);
+  const restore = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    restore.current?.focus({ preventScroll: true });
+    restore.current = null;
+  }, [pages]);
+  const switchTo = (view: Page['view']) => {
+    sources.current = [];
+    setPages([{ view }]);
+  };
+  const open = (page: Page, source: HTMLElement) => {
+    sources.current.push(source);
+    setPages([...pages, page]);
+  };
+  const back = () => {
+    restore.current = sources.current.pop() ?? null;
+    setPages(pages.slice(0, -1));
+  };
 
   if (failed) return <p className="center" role="alert">界面无法连接到后台，请重新启动应用。</p>;
   if (!state) return <p className="center" role="status">正在加载…</p>;
   return (
     <div className="app">
       <div className="switcher" role="group" aria-label="视图">
-        <button aria-pressed={!machines} onClick={() => setMachines(false)}>PR</button>
-        <button aria-pressed={machines} onClick={() => setMachines(true)}>机器</button>
+        <button aria-pressed={!machines} onClick={() => switchTo('pr')}>PR</button>
+        <button aria-pressed={machines} onClick={() => switchTo('machine')}>机器</button>
       </div>
-      {machines ? <Machines state={state} /> : <PullRequests state={state} />}
+      {pages.map((page, i) => (
+        <Activity key={i} mode={i === pages.length - 1 ? 'visible' : 'hidden'}>
+          <NavigationContext value={{ fleet, links, state, page, open, back: i ? back : undefined }}>
+            {page.view === 'machine' ? <Machines state={state} /> : <PullRequests state={state} />}
+          </NavigationContext>
+        </Activity>
+      ))}
     </div>
   );
 }

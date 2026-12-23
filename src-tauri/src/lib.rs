@@ -5,9 +5,12 @@ mod tray;
 
 pub use keychain::Keychain;
 
-use pr_monitor_core::machines::{Connection, Machines};
+use pr_monitor_core::machines::{associate, Connection, JobLink, Machines};
 use pr_monitor_core::{App, ConfigStore, GitHubClient, SystemClock};
-use std::{error::Error, sync::Arc};
+use std::{
+    error::Error,
+    sync::{Arc, Mutex},
+};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tray::Tray;
 
@@ -39,6 +42,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::get_machines,
+            commands::get_job_links,
             commands::add_machine,
             commands::update_machine,
             commands::remove_machine,
@@ -95,6 +99,10 @@ fn start(tauri: &AppHandle) -> Result<(), Box<dyn Error>> {
     });
     let mut states = app.subscribe();
     let tray = Arc::new(Tray::new(tauri, &app.state())?);
+    tauri.manage(Mutex::new(Vec::<JobLink>::new()));
+    // A single pending wakeup covers all updates while reading the latest snapshots.
+    let (changed, mut changes) = tauri::async_runtime::channel(1);
+    let machine_changed = changed.clone();
     let machine_tray = tray.clone();
     tauri.manage(app.clone());
     let handle = tauri.clone();
@@ -107,9 +115,27 @@ fn start(tauri: &AppHandle) -> Result<(), Box<dyn Error>> {
                 let _ = tray.machine(id, online);
             });
             let _ = handle.emit("machine_changed", state);
+            let _ = machine_changed.try_send(());
         })
     }));
 
+    tauri::async_runtime::spawn({
+        let tauri = tauri.clone();
+        let api = api_url();
+        async move {
+            while changes.recv().await.is_some() {
+                let machines = tauri.state::<Machines>().get_machines().await;
+                let next = associate(&tauri.state::<App>().state().monitor, &machines, &api);
+                let cache = tauri.state::<Mutex<Vec<JobLink>>>();
+                let mut previous = cache.lock().unwrap_or_else(|e| e.into_inner());
+                if *previous != next {
+                    previous.clone_from(&next);
+                    drop(previous);
+                    let _ = tauri.emit("job_links_changed", next);
+                }
+            }
+        }
+    });
     tauri::async_runtime::spawn({
         let tauri = tauri.clone();
         async move {
@@ -117,6 +143,7 @@ fn start(tauri: &AppHandle) -> Result<(), Box<dyn Error>> {
                 let state = Arc::clone(&states.borrow_and_update());
                 let _ = tray.update(&state);
                 let _ = tauri.emit("state_changed", state);
+                let _ = changed.try_send(());
             }
         }
     });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import * as api from './api';
-import { useAction, useMachines, useNow } from './hooks';
+import { RunningJob, useNavigation } from './JobLinks';
+import { useAction, useNow } from './hooks';
 import { Notices } from './parts';
 import { MachineCharts } from './MachineCharts';
 import { bytes, CONNECTION, cores, diskLabel, FAILURE, formatClock, formatDuration, INSTALL, RUNNER, runnerSummary, usage } from './text';
@@ -8,8 +9,8 @@ import type { AppState, MachineState, RunnerSample } from './types';
 
 /** Machine monitoring is available without GitHub authentication. */
 export function Machines({ state }: { state: AppState }) {
-  const { loading, failed, machines } = useMachines();
-  const [selected, setSelected] = useState<string | null>(null);
+  const { fleet: { loading, failed, machines }, page, back } = useNavigation();
+  const [selected, setSelected] = useState<string | null>(page.view === 'machine' ? page.id ?? null : null);
   const [editing, setEditing] = useState(false);
   const now = useNow(machines.some((m) => m.stale || m.id === selected));
   const machine = machines.find((m) => m.id === selected);
@@ -22,10 +23,11 @@ export function Machines({ state }: { state: AppState }) {
   return (
     <main className="machines">
       <Notices state={state} />
+      {back && !editing && <button onClick={back}>← 返回 PR</button>}
       {editing ? <MachineForm machine={machine} onClose={open} />
         : machine ? (
           <MachineDetail key={machine.id} machine={machine} now={now}
-            onBack={() => open(null)} onEdit={() => setEditing(true)} />
+            onBack={() => open(null)} linked={!!back} onEdit={() => setEditing(true)} />
         ) : (
           <>
             <div className="toolbar">
@@ -101,8 +103,8 @@ function Vitals({ machine }: { machine: MachineState }) {
   );
 }
 
-function MachineDetail({ machine, now, onBack, onEdit }: {
-  machine: MachineState; now: number; onBack: () => void; onEdit: () => void;
+function MachineDetail({ machine, now, onBack, onEdit, linked }: {
+  machine: MachineState; now: number; onBack: () => void; onEdit: () => void; linked: boolean;
 }) {
   const { id, name, target, hello, sample, connection, clock_skewed, clock_offset_ms } = machine;
   const { busy, error, run } = useAction();
@@ -111,7 +113,7 @@ function MachineDetail({ machine, now, onBack, onEdit }: {
   return (
     <>
       <div className="toolbar">
-        <button onClick={onBack}>← 返回列表</button>
+        {!linked && <button onClick={onBack}>← 返回列表</button>}
         <span className="spacer" />
         <button onClick={onEdit}>修改</button>
         <button onClick={() => setConfirm(true)}>移除</button>
@@ -151,19 +153,20 @@ function MachineDetail({ machine, now, onBack, onEdit }: {
       <h2>Runner</h2>
       {sample?.processes_restricted && <p className="notice warning">hidepid 限制进程可见性，无法判断 runner 状态。</p>}
       {!sample?.runners.length && !sample?.processes_restricted && <p>{runnerSummary(machine)}</p>}
-      <ul>{sample?.runners.map((r) => <Runner key={r.directory} runner={r} now={now} />)}</ul>
+      <ul>{sample?.runners.map((r) => <Runner id={id} key={r.directory} runner={r} now={now} />)}</ul>
       <p className="help">「空闲」只表示本机进程在运行，无法确认 GitHub 连接。job 占用不含 Docker 容器，内存合计为约数，共享内存可能重复计算。</p>
       <MachineCharts key={target + ':' + hello?.start_id} machine={machine} />
     </>
   );
 }
 
-function Runner({ runner, now }: { runner: RunnerSample; now: number }) {
+function Runner({ id, runner, now }: { id: string; runner: RunnerSample; now: number }) {
   const { name, state, registered, directory, job } = runner;
   return (
     <li className="runner">
       <strong>{name ?? directory}</strong> {registered ? '' : '未登记'} · {state ? RUNNER[state] : '—'}
       {name && <>{' '}<span className="meta">{directory}</span></>}
+      <RunningJob id={id} directory={directory} />
       {(job || state === 'busy') && (
         <div className="vitals">
           <span>已运行 {job?.started_at == null ? '—' : formatDuration(now - job.started_at)}</span>

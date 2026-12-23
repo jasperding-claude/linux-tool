@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import * as api from './api';
 import { describeError } from './text';
-import type { AppState, History, MachineState } from './types';
+import type { AppState, History, JobLink, MachineState } from './types';
 
 /** Follows the backend. Older revisions that arrive late are ignored. */
 export function useAppState(): { state: AppState | null; failed: boolean } {
@@ -90,15 +90,19 @@ export function useMachines() {
 }
 
 /** Refresh only while this range is visible. */
-export function useHistory(id: string, hours: number) {
+export function useHistory(id: string, range: number | { start: number; end?: number }) {
+  const hours = typeof range === 'number' ? range : undefined;
+  const start = typeof range === 'number' ? undefined : range.start;
+  const end = typeof range === 'number' ? undefined : range.end;
   const [data, setData] = useState<{ history: History; from: number; to: number } | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let latest = 0;
     const refresh = async () => {
       const sequence = ++latest;
-      const to = Date.now();
-      const from = to - hours * 3600_000;
+      const now = Date.now();
+      const to = start === undefined ? now : (end ?? now) + 10_000;
+      const from = hours === undefined ? start! - 10_000 : now - hours * 3600_000;
       try {
         const history = await api.getMachineHistory(id, from, to, 360);
         if (latest !== sequence) return;
@@ -116,6 +120,31 @@ export function useHistory(id: string, hours: number) {
       latest++;
       clearInterval(timer);
     };
-  }, [id, hours]);
+  }, [id, hours, start, end]);
   return { data, failed };
+}
+
+/** An event received during startup supersedes the initial read. */
+export function useJobLinks() {
+  const [links, setLinks] = useState<JobLink[]>([]);
+  useEffect(() => {
+    let active = true;
+    let received = false;
+    let stop: (() => void) | undefined;
+    const start = async () => {
+      stop = await api.onJobLinksChanged((next) => {
+        received = true;
+        if (active) setLinks(next);
+      });
+      if (!active) return stop();
+      const initial = await api.getJobLinks();
+      if (active && !received && initial) setLinks(initial);
+    };
+    void start().catch(() => { if (active && !received) setLinks([]); });
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, []);
+  return links;
 }

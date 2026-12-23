@@ -68,7 +68,7 @@ nav .check { margin-top: .75rem; padding: .75rem .75rem 0; border-top: 1px solid
 .dashboard > main { overflow: auto; padding: 1rem; }
 
 .prs li + li { margin-top: .5rem; }
-.prs button { display: flex; align-items: flex-start; gap: .75rem; width: 100%; padding: .6rem .75rem; text-align: start; }
+.prs li > button { display: flex; align-items: flex-start; gap: .75rem; width: 100%; padding: .6rem .75rem; text-align: start; }
 .row-status { flex: 0 0 6rem; }
 .row-main { flex: 1; min-width: 0; }
 .row-main .title { display: block; font-weight: 600; overflow-wrap: anywhere; }
@@ -124,5 +124,5 @@ button[aria-pressed=true] { color: var(--accent); border-color: currentColor; fo
   .machines { padding: .6rem; }
   .vitals { display: grid; }
   .machines .toolbar .name { flex-basis: 100%; }
-  .prs button { flex-wrap: wrap; }
+  .prs li > button { flex-wrap: wrap; }
 }

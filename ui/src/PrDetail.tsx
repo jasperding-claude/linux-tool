@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
+import { JobCharts } from './JobCharts';
+import { MachineLink } from './JobLinks';
 import { PrStatus } from './Dashboard';
 import { Disclosure, GitHubLink, StatusBadge } from './parts';
 import { describeError, elapsed, ERROR, formatDuration, plainLog, repoName } from './text';
 import type { Job, JobLog, PullRequest, RepoId, Run } from './types';
 
-export function PrDetail({ repo, number, pr, now, onBack }: {
-  repo: RepoId; number: number; pr: PullRequest | undefined; now: number; onBack: () => void;
+export function PrDetail({ repo, number, pr, now, onBack, returnToSource }: {
+  repo: RepoId; number: number; pr: PullRequest | undefined; now: number; onBack: () => void; returnToSource?: () => void;
 }) {
   const { owner, name } = repo;
   useEffect(() => {
@@ -16,7 +18,7 @@ export function PrDetail({ repo, number, pr, now, onBack }: {
 
   return (
     <section>
-      <button type="button" onClick={onBack}>← 返回列表</button>
+      <button type="button" onClick={returnToSource ?? onBack}>← {returnToSource ? '返回机器' : '返回列表'}</button>
       {pr ? (
         <>
           <h2>{pr.title}</h2>
@@ -68,6 +70,7 @@ function RunItem({ repo, run, now }: { repo: RepoId; run: Run; now: number }) {
 function JobItem({ repo, job, now }: { repo: RepoId; job: Job; now: number }) {
   return (
     <Disclosure
+      action={<MachineLink repo={repo} job={job} />}
       initiallyOpen={!isQuiet(job)}
       summary={(
         <>
@@ -80,6 +83,7 @@ function JobItem({ repo, job, now }: { repo: RepoId; job: Job; now: number }) {
         </>
       )}
     >
+      <JobCharts repo={repo} job={job} now={now} />
       <ol className="steps">
         {job.steps.map((step, index) => (
           <li key={step.number ?? `index-${index}`}>

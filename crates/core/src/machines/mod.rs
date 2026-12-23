@@ -1,10 +1,12 @@
 //! Independent desktop connections to CI machines.
 
+mod associations;
 mod engine;
 mod history;
 mod ssh;
 mod worker;
 
+pub use associations::{associate, Association, JobLink};
 pub use engine::{Connection, MachineState, Reason};
 pub use pr_monitor_protocol::History;
 

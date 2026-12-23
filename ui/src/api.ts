@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { AppState, History, MachineState, JobLog, RepoId, Settings } from './types';
+import type { AppState, History, JobLink, MachineState, JobLog, RepoId, Settings } from './types';
 
 export const getState = () => invoke<AppState>('get_state');
 export const setToken = (token: string) => invoke<void>('set_token', { token });
@@ -29,3 +29,7 @@ export const getMachineHistory = (id: string, from: number, to: number, maxPoint
   invoke<History>('get_machine_history', { id, from, to, maxPoints });
 export const onMachineChanged = (listener: (state: MachineState) => void) =>
   listen<MachineState>('machine_changed', (event) => listener(event.payload));
+
+export const getJobLinks = () => invoke<JobLink[]>('get_job_links');
+export const onJobLinksChanged = (listener: (links: JobLink[]) => void) =>
+  listen<JobLink[]>('job_links_changed', (event) => listener(event.payload));
