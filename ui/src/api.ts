@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Alert, AppState, History, JobLink, MachineState, JobLog, RepoId, Settings } from './types';
 
+export const appVersion = () => invoke<string>('app_version');
 export const getState = () => invoke<AppState>('get_state');
 export const setToken = (token: string) => invoke<void>('set_token', { token });
 export const clearToken = () => invoke<void>('clear_token');

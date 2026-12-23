@@ -7,6 +7,12 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
+/// The application version inherited from the workspace.
+#[tauri::command]
+pub fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
 #[tauri::command]
 pub fn get_state(app: State<'_, App>) -> Arc<AppState> {
     app.state()

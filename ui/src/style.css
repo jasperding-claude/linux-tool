@@ -79,6 +79,7 @@ nav .check { margin-top: .75rem; padding: .75rem .75rem 0; border-top: 1px solid
 
 .disclosure { margin-top: .5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 .disclosure .summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; width: 100%; border: 0; background: none; }
+.disclosure > button:not(.summary) { margin: 0 0 .4rem 1.75rem; font-size: .9em; }
 .disclosure .arrow { width: 1em; color: var(--muted); }
 .disclosure .content { padding: 0 .75rem .6rem 1.75rem; }
 .disclosure .content > p { margin: .25rem 0; }

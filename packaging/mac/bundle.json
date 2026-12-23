@@ -1,0 +1,5 @@
+{
+  "bundle": {
+    "resources": { "../target/THIRD-PARTY-LICENSES": "THIRD-PARTY-LICENSES" }
+  }
+}

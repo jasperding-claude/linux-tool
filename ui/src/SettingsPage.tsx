@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import * as api from './api';
 import { AlertOptions } from './Alerts';
 import { useAction } from './hooks';
@@ -17,12 +17,17 @@ const NOTIFICATIONS: [keyof NotificationSettings, string][] = [
 
 export function SettingsPage({ state, login, onClose }: { state: AppState; login: string; onClose: () => void }) {
   const { settings, monitor } = state;
+  const [version, setVersion] = useState<string>();
+  useEffect(() => {
+    void api.appVersion().then(setVersion, () => setVersion(undefined));
+  }, []);
   const token = useAction();
   const repos = useAction();
   return (
     <main className="settings">
       <button type="button" onClick={onClose}>← 返回</button>
       <h1>设置</h1>
+      {version && <p>PR Monitor {version}</p>}
       <Notices state={state} />
 
       <section aria-labelledby="repos-title">

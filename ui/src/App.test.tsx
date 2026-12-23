@@ -18,6 +18,7 @@ beforeEach(() => {
   backend.getAlerts.mockResolvedValue([]);
   backend.onJobLinksChanged.mockResolvedValue(vi.fn());
   backend.getJobLinks.mockResolvedValue([]);
+  backend.appVersion.mockResolvedValue('1.2.3');
   backend.onStateChanged.mockImplementation(async (listener) => {
     push = listener;
     return stop;
@@ -361,6 +362,12 @@ describe('details', () => {
 });
 
 describe('settings', () => {
+  it('shows the desktop version', async () => {
+    await show(appState([repo('a')]));
+    await click('设置');
+    expect(await screen.findByText('PR Monitor 1.2.3')).toBeInTheDocument();
+  });
+
   it('changes one notification at a time', async () => {
     const state = appState([repo('a')]);
     await show(state);

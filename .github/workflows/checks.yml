@@ -1,17 +1,24 @@
 name: Checks
 on:
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
+    inputs:
+      release:
+        description: Leave out the macOS check, because the release builds there anyway.
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   ubuntu:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { toolchain: stable }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24, cache: npm, cache-dependency-path: ui/package-lock.json }
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
       - run: cargo fmt --all --check
@@ -21,6 +28,10 @@ jobs:
       - run: npm --prefix ui run typecheck
       - run: npm --prefix ui test
       - run: npm --prefix ui run build
+      - run: shellcheck packaging/*.sh packaging/*/*.sh
+      - run: packaging/tests/run.sh
+      - name: Licences of the Mac application
+        run: node packaging/licenses.mjs pr-monitor aarch64-apple-darwin --ui > /dev/null
   agent:
     strategy:
       fail-fast: false
@@ -29,39 +40,42 @@ jobs:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
     runs-on: ${{ matrix.os }}
-    env:
-      BINARY: target/${{ matrix.target }}/release/pr-monitor-agent
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { toolchain: stable, targets: "${{ matrix.target }}" }
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools shellcheck
-      - run: shellcheck packaging/agent/*.sh
-      - run: cargo build --release -p pr-monitor-agent --target ${{ matrix.target }}
-      - name: The binary is static
-        run: file "$BINARY" && ! readelf -l "$BINARY" | grep INTERP
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: packaging/agent/package.sh ${{ matrix.target }}
+      - name: Unpack like a user would
+        run: |
+          mkdir unpacked
+          sudo tar xzf dist/*.tar.gz -C unpacked --strip-components 1
+          ls -l unpacked
+          sudo cp packaging/agent/test-install.sh unpacked
       - name: Install, upgrade and remove
-        run: sudo packaging/agent/test-install.sh --yes-modify-this-machine "$BINARY"
+        run: sudo unpacked/test-install.sh --yes-modify-this-machine unpacked/pr-monitor-agent
       - name: The runner of this very job is busy
         run: |
-          sudo packaging/agent/install.sh "$BINARY"
+          sudo unpacked/install.sh unpacked/pr-monitor-agent
           sleep 5
           sudo pr-monitor-agent status | tee status.txt
           grep -E '\) busy$' status.txt
           grep -E 'job CPU [0-9.]+ cores, RSS ~[0-9.]+ MiB, processes [0-9]+' status.txt
-          ! grep -E 'unnamed|unregistered|unknown' status.txt
+          if grep -E 'unnamed|unregistered|unknown' status.txt; then exit 1; fi
           df -m --output=target,used,avail
           systemctl show pr-monitor-agent -p MemoryCurrent -p CPUUsageNSec
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: agent-${{ matrix.target }}
-          path: ${{ env.BINARY }}
+          name: package-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
           retention-days: 14
   macos:
+    if: ${{ !inputs.release }}
     # Machines are scarce, so do not queue for outdated commits.
     concurrency: { group: "macos-${{ github.ref }}", cancel-in-progress: true }
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - run: cargo check --workspace

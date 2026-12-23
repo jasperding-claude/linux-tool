@@ -43,6 +43,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::app_version,
             commands::get_state,
             commands::get_machines,
             commands::get_job_links,
