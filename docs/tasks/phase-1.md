@@ -64,6 +64,12 @@
 | 全部为 `success`、`neutral`、`skipped` | `Passed` |
 | 其他 | `Unknown` |
 
+判定细则：
+- 第 5 行只包含已知的排队状态 `queued`、`pending`、`requested`；未知的 `status`、`completed` 但结论为空或未知，均按「其他」处理。
+- 状态为 `completed` 时只看结论；未完成时只看状态，忽略残留的结论。
+- 缺少 `workflow_id` 的 run 不与其他 run 合并去重；缺少 `run_number`/`run_attempt` 视为最小，仍相同则取 `id` 较大者。结果不依赖输入顺序。
+- job 和 step 用同一状态枚举逐个判定；`failure` 的 step 不影响 PR 汇总，汇总只看 run。
+
 菜单栏总体状态取所有可见 PR 中优先级最高者：`Failed > NeedsAttention > Running > Queued > Unknown > Cancelled > Passed > NoChecks`；无可见 PR 时为 `NoChecks`。
 
 耗时：未开始为空；进行中为当前时间减开始时间；完成为结束减开始；结果为负时按 0。run 的开始取 `run_started_at`，结束取 `updated_at`。
