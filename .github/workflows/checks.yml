@@ -22,7 +22,7 @@ jobs:
       - run: npm --prefix ui test
       - run: npm --prefix ui run build
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
