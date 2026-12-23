@@ -109,4 +109,19 @@ mod tests {
         bounded.insert(key(2), entry(20 * 1024 * 1024));
         assert_eq!(bounded.map.len(), 1);
     }
+
+    #[test]
+    fn recently_used_entry_is_retained_when_capacity_is_full() {
+        let mut cache = CacheStore::new();
+        for n in 0..MAX_ENTRIES {
+            cache.insert(key(n), entry(1));
+        }
+
+        assert!(cache.get(&key(0)).is_some());
+        cache.insert(key(999), entry(1));
+
+        assert!(cache.get(&key(0)).is_some());
+        assert!(cache.get(&key(1)).is_none());
+        assert!(cache.get(&key(999)).is_some());
+    }
 }
