@@ -7,6 +7,10 @@ edition.workspace = true
 [dependencies]
 pr-monitor-protocol = { path = "../protocol" }
 rustix = { version = "1", features = ["fs"] }
+getrandom = "0.4"
+socket2 = "0.6"
+tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "io-std", "time", "sync", "signal"] }
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { version = "1", features = ["test-util"] }

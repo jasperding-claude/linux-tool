@@ -1,8 +1,12 @@
 //! Measures a Linux CI machine for the desktop application.
 
+mod cli;
+mod history;
 mod host;
 mod root;
+mod service;
 
+pub use cli::run;
 pub use host::HostSampler;
 pub use root::Root;
 

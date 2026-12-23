@@ -2933,9 +2933,12 @@ dependencies = [
 name = "pr-monitor-agent"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "pr-monitor-protocol",
  "rustix",
+ "socket2",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -4278,6 +4281,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",
