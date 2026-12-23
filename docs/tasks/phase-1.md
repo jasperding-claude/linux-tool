@@ -27,6 +27,13 @@
 - 列表按 `Link` 头的 `rel="next"` 翻页；只跟随与 base URL 同源的链接。
 - 以「认证身份 + 完整 URL」为键在内存缓存 ETag、响应体和 `Link` 头，304 时使用缓存。更换 Token 时清空。
 - 日志接口返回 302，跳转目标请求**不得携带 Authorization**。日志最多保留末尾 1 MiB，并标明已截断。
+- PR 列表的响应是顶层数组；run、job 列表分别在 `workflow_runs`、`jobs` 字段中。结构不符时返回 `Decode`，不得当作空列表。
+- 除日志外，301/302/307/308 仅在目标与 base URL 同源时跟随，最多 3 次（仓库改名会返回 301）；跨源则报错。
+- 日志跳转目标无论是否同源都不携带 Authorization；目标须为 `https`（base URL 为 `http` 的测试环境除外）；两次响应的错误状态都按同一规则分类。
+- owner/repo 为空、`.`、`..` 或含 GitHub 不允许的字符时，在发出请求前拒绝。
+- 模型字段：run 包含 `name`、`workflow_id`、`run_number`、`run_attempt`、`event`、`status`、`conclusion`、`head_sha`、`html_url`、`created_at`、`run_started_at`、`updated_at`（API 没有 run 的 `started_at`/`completed_at`）；PR 包含 `draft`、`created_at`、`updated_at`、`html_url`、作者、head 的 ref 与 sha；job 包含 `run_id`、`html_url`、`runner_name`、起止时间和 steps。时间解析为 UTC 时间类型。
+- 对外提供最近一次响应的限额（limit、remaining、reset），供 P1-04 使用。
+- 更换 Token 对客户端的所有克隆生效；更换前发出的在途请求不得写入新身份的缓存。
 - 错误类型：`Unauthorized`、`Forbidden`、`NotFound`、`RateLimited{retry_at}`、`Network`、`Server`、`Decode`。
 - 限流判定：429，或 403 且（带 `retry-after`，或 `x-ratelimit-remaining: 0`，或正文表明 secondary rate limit）。`retry_at` 依次取 `retry-after`、`x-ratelimit-reset`，都没有则为当前时间加 60 秒。
 
@@ -37,6 +44,11 @@
 - 日志跳转不泄露 Token；超长日志截断不破坏 UTF-8。
 - 错误的 Display/Debug 输出不含 Token。
 - 未知的 `status`/`conclusion` 值不会导致解析失败。
+- 顶层数组与包装对象两种列表；结构不符返回 `Decode`。
+- 同源重定向跟随，跨源重定向被拒绝且目标未收到请求。
+- `.`、`..` 等非法 owner/repo 不发出请求。
+- 日志恰好 1 MiB 时不标记截断，多 1 字节时标记。
+- 换 Token 时在途请求的旧响应不进入新缓存。
 
 ## P1-03 状态模型与汇总（`core`）
 每个 workflow 只取最新的 run（同一 `workflow_id` + `event` 取 `run_number` 最大者，再取 `run_attempt` 最大者）。PR 状态按下表自上而下匹配：
@@ -54,7 +66,7 @@
 
 菜单栏总体状态取所有可见 PR 中优先级最高者：`Failed > NeedsAttention > Running > Queued > Unknown > Cancelled > Passed > NoChecks`；无可见 PR 时为 `NoChecks`。
 
-耗时：未开始为空；进行中为当前时间减开始时间；完成为结束减开始；结果为负时按 0。
+耗时：未开始为空；进行中为当前时间减开始时间；完成为结束减开始；结果为负时按 0。run 的开始取 `run_started_at`，结束取 `updated_at`。
 
 **必测**：表中每一行；失败与运行中并存；重跑后旧失败被覆盖；未知值归为 `Unknown`；总体优先级；耗时各情形。
 
