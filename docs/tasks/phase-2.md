@@ -183,6 +183,11 @@ ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o Server
 - agent 与 Mac 的时钟差由 `hello` 估算；超过 30 秒时提示，图表时间按差值换算。
 - 状态机与 I/O 分离，沿用第一阶段 `Engine`/`Monitor` 的做法；机器状态通过独立的 `machine_changed` 事件推送，带各自递增的 `revision`，不随每次采样重发 PR 数据。
 
+**历史接口**：`get_machine_history(id, from, to, max_points)` 返回一份 `History`：
+- 时间已换算到 Mac 时钟，范围左闭右开。所有点使用同一个 `interval`，边界按 `interval` 对齐，缺失的时段没有点。
+- 内存中按 10 秒点连续存放，不按请求分段保存；来自不同请求的相同时间点只保留一份。
+- 超过 `max_points` 时按对齐的区间合并：平均值取平均、最大值取最大、磁盘与状态取最后一个，不跨缺口。
+
 **接口**：`get_machines`、`add_machine`、`update_machine`、`remove_machine`、`retry_machine`、`get_machine_history`。
 
 **必测**：每种原因的判断和重试间隔；抖动范围；参数数组逐项一致；恶意 `target`；杂讯输出；休眠恢复；过期与超时；移除后无残留子进程；一台故障不影响其他；重连只补缺口。用假 `ssh` 可执行文件测试，不访问真实网络。

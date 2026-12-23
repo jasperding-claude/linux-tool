@@ -1,6 +1,7 @@
 //! Commands for the user interface. No command returns the token.
 
 use crate::notice;
+use pr_monitor_core::machines::{History, MachineState, Machines};
 use pr_monitor_core::{github_link, App, AppError, AppState, JobLog, RepoId, Settings};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -69,4 +70,54 @@ pub fn open_on_github(tauri: AppHandle, url: String) -> Result<(), AppError> {
 #[tauri::command]
 pub fn send_test_notification(tauri: AppHandle) -> Result<(), AppError> {
     notice::show(&tauri, notice::test_text()).map_err(|_| AppError::System)
+}
+
+/// All configured destinations and their latest measurements.
+#[tauri::command]
+pub async fn get_machines(machines: State<'_, Machines>) -> Result<Vec<MachineState>, AppError> {
+    Ok(machines.get_machines().await)
+}
+
+/// Starts monitoring a new SSH destination.
+#[tauri::command]
+pub async fn add_machine(
+    machines: State<'_, Machines>,
+    name: String,
+    target: String,
+) -> Result<String, AppError> {
+    machines.add_machine(name, target).await
+}
+
+/// Edits a destination without changing its identity.
+#[tauri::command]
+pub async fn update_machine(
+    machines: State<'_, Machines>,
+    id: String,
+    name: String,
+    target: String,
+) -> Result<(), AppError> {
+    machines.update_machine(id, name, target).await
+}
+
+/// Stops and forgets one destination.
+#[tauri::command]
+pub async fn remove_machine(machines: State<'_, Machines>, id: String) -> Result<(), AppError> {
+    machines.remove_machine(&id).await
+}
+
+/// Reconnects immediately.
+#[tauri::command]
+pub async fn retry_machine(machines: State<'_, Machines>, id: String) -> Result<(), AppError> {
+    machines.retry_machine(&id).await
+}
+
+/// Returns cached measurements between two desktop timestamps.
+#[tauri::command]
+pub async fn get_machine_history(
+    machines: State<'_, Machines>,
+    id: String,
+    from: i64,
+    to: i64,
+) -> Result<Vec<History>, AppError> {
+    machines.get_machine_history(&id, from, to).await
 }

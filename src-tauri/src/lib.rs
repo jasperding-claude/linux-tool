@@ -5,6 +5,7 @@ mod tray;
 
 pub use keychain::Keychain;
 
+use pr_monitor_core::machines::Machines;
 use pr_monitor_core::{App, ConfigStore, GitHubClient, SystemClock};
 use std::{error::Error, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
@@ -37,6 +38,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
+            commands::get_machines,
+            commands::add_machine,
+            commands::update_machine,
+            commands::remove_machine,
+            commands::retry_machine,
+            commands::get_machine_history,
             commands::set_token,
             commands::clear_token,
             commands::add_repo,
@@ -53,11 +60,16 @@ pub fn run() {
         .run(on_run_event);
 }
 
-fn on_run_event(_tauri: &AppHandle, _event: RunEvent) {
+fn on_run_event(tauri: &AppHandle, event: RunEvent) {
+    if let RunEvent::Exit = event {
+        if let Some(machines) = tauri.try_state::<Machines>() {
+            tauri::async_runtime::block_on(machines.shutdown());
+        }
+    }
     // A click on the Dock icon while the window is hidden.
     #[cfg(target_os = "macos")]
-    if let RunEvent::Reopen { .. } = _event {
-        show_main_window(_tauri);
+    if let RunEvent::Reopen { .. } = event {
+        show_main_window(tauri);
     }
 }
 
@@ -84,6 +96,12 @@ fn start(tauri: &AppHandle) -> Result<(), Box<dyn Error>> {
     let mut states = app.subscribe();
     let tray = Tray::new(tauri, &app.state())?;
     tauri.manage(app.clone());
+    let handle = tauri.clone();
+    tauri.manage(tauri::async_runtime::block_on(async {
+        Machines::start(app.clone(), "/usr/bin/ssh", move |state| {
+            let _ = handle.emit("machine_changed", state);
+        })
+    }));
 
     tauri::async_runtime::spawn({
         let tauri = tauri.clone();

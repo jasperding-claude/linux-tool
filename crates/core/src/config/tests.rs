@@ -187,3 +187,33 @@ fn repositories_are_unique_regardless_of_case() {
     .unwrap();
     assert_eq!(ConfigStore::open(&path).1.repos, [RepoId::new("a", "b")]);
 }
+
+#[test]
+fn saved_machines_cannot_bypass_target_identity_or_count_checks() {
+    let valid = Machine {
+        id: "1".into(),
+        name: "ci".into(),
+        target: "runner@ci".into(),
+    };
+    let invalid = Machine {
+        target: "-oProxyCommand=bad".into(),
+        ..valid.clone()
+    };
+    let too_many = (0..=MAX_MACHINES)
+        .map(|i| Machine {
+            id: i.to_string(),
+            ..valid.clone()
+        })
+        .collect();
+    for list in [vec![invalid], vec![valid.clone(), valid], too_many] {
+        let (_dir, path) = setup();
+        fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({"version":1,"machines":list})).unwrap(),
+        )
+        .unwrap();
+        let (_, config, problem) = ConfigStore::open(&path);
+        assert!(matches!(problem, Some(ConfigProblem::Damaged { .. })));
+        assert!(config.machines.is_empty());
+    }
+}

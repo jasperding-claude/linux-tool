@@ -46,6 +46,15 @@ pub struct AppState {
 #[derive(Debug, Error, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "code", rename_all = "snake_case")]
 pub enum AppError {
+    /// Invalid SSH destination.
+    #[error("invalid SSH target")]
+    InvalidTarget,
+    /// No more machines can be added.
+    #[error("machine limit reached")]
+    MachineLimit,
+    /// The machine is no longer watched.
+    #[error("unknown machine")]
+    UnknownMachine,
     /// The text is not a repository.
     #[error("invalid repository")]
     InvalidRepo,
@@ -111,6 +120,17 @@ pub struct App {
 }
 
 impl App {
+    pub(crate) fn machines(&self) -> Vec<crate::Machine> {
+        self.lock().config.machines.clone()
+    }
+
+    pub(crate) fn save_machines(&self, machines: Vec<crate::Machine>) {
+        self.change(|inner| {
+            inner.config.machines = machines;
+            inner.save();
+        });
+    }
+
     /// Starts monitoring the configured repositories with the stored token.
     /// Must be called within a Tokio runtime.
     pub fn start(

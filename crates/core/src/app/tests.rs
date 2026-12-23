@@ -314,3 +314,5 @@ fn errors_have_the_shape_the_frontend_expects() {
             "retry_at": "1970-01-01T00:00:00Z"})
     );
 }
+
+mod machines;

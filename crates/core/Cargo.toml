@@ -5,6 +5,10 @@ publish = false
 edition.workspace = true
 
 [dependencies]
+pr-monitor-protocol = { path = "../protocol" }
+uuid = { version = "1", features = ["v4"] }
+fastrand = "2"
+rustix = { version = "1", features = ["process"] }
 chrono = { version = "0.4", features = ["serde", "clock"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
 serde = { version = "1", features = ["derive"] }
@@ -13,7 +17,7 @@ thiserror = "2"
 url = "2"
 urlencoding = "2"
 futures-util = "0.3"
-tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "process", "io-util", "rt", "sync", "time"] }
 tempfile = "3"
 
 [dev-dependencies]

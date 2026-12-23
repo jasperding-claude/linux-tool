@@ -12,10 +12,33 @@ use thiserror::Error;
 /// Version of the file format written by this release.
 const VERSION: u64 = 1;
 
+/// Maximum number of simultaneous destinations.
+pub const MAX_MACHINES: usize = 20;
+
+/// A saved SSH destination.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machine {
+    /// Stable across edits.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// SSH alias or [user@]host.
+    pub target: String,
+}
+
+pub(crate) fn valid_target(target: &str) -> bool {
+    !target.is_empty()
+        && !target.starts_with('-')
+        && !target.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// User settings.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// SSH destinations in display order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<Machine>,
     /// Watched repositories, without duplicates.
     pub repos: Vec<RepoId>,
     /// Whether to show only the user's own pull requests.
@@ -190,6 +213,15 @@ fn parse(bytes: &[u8]) -> Parsed {
     let Ok(Document { mut config, .. }) = serde_json::from_slice::<Document<Config>>(bytes) else {
         return Parsed::Damaged;
     };
+    if config.machines.len() > MAX_MACHINES
+        || config.machines.iter().enumerate().any(|(i, m)| {
+            m.id.is_empty()
+                || !valid_target(&m.target)
+                || config.machines[..i].iter().any(|other| other.id == m.id)
+        })
+    {
+        return Parsed::Damaged;
+    }
     if !config.repos.iter().all(RepoId::is_valid) {
         return Parsed::Damaged;
     }

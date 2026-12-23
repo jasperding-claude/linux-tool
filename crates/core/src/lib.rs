@@ -11,6 +11,7 @@ mod engine;
 mod error;
 mod links;
 mod logs;
+pub mod machines;
 mod model;
 mod monitor;
 mod notification;
