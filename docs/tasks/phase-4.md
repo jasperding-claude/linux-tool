@@ -20,6 +20,8 @@
 - 产物：macOS arm64/x64 `.dmg`、agent x86_64/arm64 压缩包、`SHA256SUMS`。
 - 只创建**草稿** Release，不自动发布。不覆盖已发布的 Release。
 - 权限最小化：默认只读，仅创建 Release 的 job 有 `contents: write`。第三方 action 用完整提交 SHA 固定。标签名等外部输入经环境变量传递，不直接拼进脚本。
+- GitHub 至今没有为本仓库分配到任何 macOS 机器（`The job was not acquired by Runner of type hosted`）。因此 macOS 构建须能在用户自己的 Mac 上完成：`packaging/mac/build.sh` 检查所需工具、安装 npm 依赖、构建当前架构的 `.dmg` 并打印路径与校验和；工作流调用同一个脚本。
+- macOS 任务所用的 runner 标签可由仓库变量 `MACOS_RUNNER` 指定，便于改用自建 Mac runner。
 - macOS 机器排不到时，agent 产物仍可完成并保存为 artifact；缺少任一产物时不建 Release。
 
 **必测**：`actionlint`；手动触发一次，确认 Linux 产物；用脚本测试版本校验和「缺少产物则失败」。
