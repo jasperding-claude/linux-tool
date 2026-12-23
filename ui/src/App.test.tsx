@@ -14,6 +14,10 @@ const stop = vi.fn();
 
 beforeEach(() => {
   vi.resetAllMocks();
+  backend.onAlertsChanged.mockResolvedValue(vi.fn());
+  backend.getAlerts.mockResolvedValue([]);
+  backend.onJobLinksChanged.mockResolvedValue(vi.fn());
+  backend.getJobLinks.mockResolvedValue([]);
   backend.onStateChanged.mockImplementation(async (listener) => {
     push = listener;
     return stop;
@@ -363,7 +367,7 @@ describe('settings', () => {
     await click('设置');
     await userEvent.click(screen.getByRole('checkbox', { name: 'CI 通过' }));
     expect(backend.updateSettings).toHaveBeenCalledWith({
-      only_mine: false, notifications: { ...state.settings.notifications, ci_passed: false },
+      ...state.settings, notifications: { ...state.settings.notifications, ci_passed: false },
     });
   });
 

@@ -124,27 +124,33 @@ export function useHistory(id: string, range: number | { start: number; end?: nu
   return { data, failed };
 }
 
-/** An event received during startup supersedes the initial read. */
-export function useJobLinks() {
-  const [links, setLinks] = useState<JobLink[]>([]);
+/** Follows a list that is always replaced as a whole. Late initial data does not undo an event. */
+function useList<T>(
+  get: () => Promise<T[]>, subscribe: (listener: (items: T[]) => void) => Promise<() => void>,
+) {
+  const [items, setItems] = useState<T[]>([]);
   useEffect(() => {
     let active = true;
     let received = false;
     let stop: (() => void) | undefined;
     const start = async () => {
-      stop = await api.onJobLinksChanged((next) => {
+      stop = await subscribe((next) => {
         received = true;
-        if (active) setLinks(next);
+        if (active) setItems(next);
       });
       if (!active) return stop();
-      const initial = await api.getJobLinks();
-      if (active && !received && initial) setLinks(initial);
+      const initial = await get();
+      if (active && !received) setItems(initial);
     };
-    void start().catch(() => { if (active && !received) setLinks([]); });
+    // Without the list the pages still work, they only show less.
+    void start().catch(() => undefined);
     return () => {
       active = false;
       stop?.();
     };
-  }, []);
-  return links;
+  }, [get, subscribe]);
+  return items;
 }
+
+export const useJobLinks = () => useList(api.getJobLinks, api.onJobLinksChanged);
+export const useAlerts = () => useList(api.getAlerts, api.onAlertsChanged);

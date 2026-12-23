@@ -81,7 +81,15 @@ export interface NotificationSettings {
   ci_passed: boolean;
 }
 
-export interface Settings { only_mine: boolean; notifications: NotificationSettings }
+export interface AlertSettings {
+  disk_full: boolean;
+  disk_percent: number;
+  memory_low: boolean;
+  runner_stopped: boolean;
+  offline: boolean;
+}
+
+export interface Settings { only_mine: boolean; notifications: NotificationSettings; alerts: AlertSettings }
 
 export type ConfigProblem =
   | { problem: 'damaged'; backup: string }
@@ -208,4 +216,11 @@ export interface History {
 export type JobLink = { repo: RepoId; number: number; job_id: number } & (
   | { kind: 'ambiguous'; count: number }
   | { kind: 'matched'; machine_id: string; directory: string; stale: boolean; reverse: boolean }
+);
+
+export type Alert = { machine_id: string; since: number } & (
+  | { kind: 'disk_full'; mount: string }
+  | { kind: 'memory_low' }
+  | { kind: 'runner_stopped'; directory: string; name: string | null }
+  | { kind: 'offline' }
 );

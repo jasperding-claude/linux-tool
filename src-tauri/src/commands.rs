@@ -1,7 +1,7 @@
 //! Commands for the user interface. No command returns the token.
 
 use crate::notice;
-use pr_monitor_core::machines::{History, JobLink, MachineState, Machines};
+use pr_monitor_core::machines::{Alert, History, JobLink, MachineState, Machines};
 use pr_monitor_core::{github_link, App, AppError, AppState, JobLog, RepoId, Settings};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, State};
@@ -129,4 +129,10 @@ pub async fn get_machine_history(
 #[tauri::command]
 pub fn get_job_links(links: State<'_, Mutex<Vec<JobLink>>>) -> Vec<JobLink> {
     links.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Unresolved machine problems.
+#[tauri::command]
+pub fn get_alerts(alerts: State<'_, Mutex<Vec<Alert>>>) -> Vec<Alert> {
+    alerts.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }

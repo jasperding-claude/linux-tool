@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import * as api from './api';
+import { AlertOptions, MachineAlerts } from './Alerts';
 import { RunningJob, useNavigation } from './JobLinks';
 import { useAction, useNow } from './hooks';
 import { Notices } from './parts';
@@ -41,12 +42,14 @@ export function Machines({ state }: { state: AppState }) {
                 <li key={m.id}>
                   <button className="machine-card" onClick={() => open(m.id)}>
                     <span className="toolbar"><strong className="name">{m.name}</strong><Status machine={m} now={now} /></span>
+                    <MachineAlerts id={m.id} now={now} />
                     <Vitals machine={m} />
                     <span className="meta">{runnerSummary(m)}</span>
                   </button>
                 </li>
               ))}
             </ul>
+            <AlertOptions settings={state.settings} />
           </>
         )}
     </main>
@@ -129,6 +132,7 @@ function MachineDetail({ machine, now, onBack, onEdit, linked }: {
       {error && <p className="field-error" role="alert">{error}</p>}
       <div className="toolbar"><h1 className="name">{name}</h1><Status machine={machine} now={now} /></div>
       <p className="meta"><span>{target}</span><span>{hello?.hostname}</span></p>
+      <div className="vitals"><MachineAlerts id={id} now={now} /></div>
       {connection.status === 'waiting' && (
         <div className="notice warning">
           <p role="alert">{FAILURE[connection.reason]}</p>
@@ -145,7 +149,7 @@ function MachineDetail({ machine, now, onBack, onEdit, linked }: {
       <div className="vitals">
         <span>接收 {bytes(host?.network?.received, true)} · 发送 {bytes(host?.network?.sent, true)}</span>
         <span>读取 {bytes(host?.disk_io?.read, true)} · 写入 {bytes(host?.disk_io?.written, true)}</span>
-        <span>负载（1 / 5 / 15 分）{host?.load ? [host.load.one, host.load.five, host.load.fifteen].join(' / ') : '—'}</span>
+        <span>负载（1 / 5 / 15 分）{host?.load ? [host.load.one, host.load.five, host.load.fifteen].map((n) => n.toFixed(2)).join(' / ') : '—'}</span>
       </div>
       <h2>磁盘</h2>
       <div className="toolbar">{host?.disks?.length ? host.disks.map((d) => (

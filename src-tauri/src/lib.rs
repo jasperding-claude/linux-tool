@@ -5,16 +5,19 @@ mod tray;
 
 pub use keychain::Keychain;
 
-use pr_monitor_core::machines::{associate, Connection, JobLink, Machines};
+use pr_monitor_core::machines::{associate, Alert, Alerts, Connection, JobLink, Machines};
 use pr_monitor_core::{App, ConfigStore, GitHubClient, SystemClock};
 use std::{
     error::Error,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 use tray::Tray;
 
 const GITHUB_API: &str = "https://api.github.com";
+/// How often machines are checked for problems.
+const CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const MAIN_WINDOW: &str = "main";
 
 /// Starts the Tauri application and opens its configured main window.
@@ -43,6 +46,7 @@ pub fn run() {
             commands::get_state,
             commands::get_machines,
             commands::get_job_links,
+            commands::get_alerts,
             commands::add_machine,
             commands::update_machine,
             commands::remove_machine,
@@ -103,7 +107,9 @@ fn start(tauri: &AppHandle) -> Result<(), Box<dyn Error>> {
     // A single pending wakeup covers all updates while reading the latest snapshots.
     let (changed, mut changes) = tauri::async_runtime::channel(1);
     let machine_changed = changed.clone();
+    tauri.manage(Mutex::new(Vec::<Alert>::new()));
     let machine_tray = tray.clone();
+    let alert_tray = tray.clone();
     tauri.manage(app.clone());
     let handle = tauri.clone();
     tauri.manage(tauri::async_runtime::block_on(async {
@@ -132,6 +138,32 @@ fn start(tauri: &AppHandle) -> Result<(), Box<dyn Error>> {
                     previous.clone_from(&next);
                     drop(previous);
                     let _ = tauri.emit("job_links_changed", next);
+                }
+            }
+        }
+    });
+    tauri::async_runtime::spawn({
+        let tauri = tauri.clone();
+        async move {
+            let mut alerts = Alerts::default();
+            loop {
+                tokio::time::sleep(CHECK_INTERVAL).await;
+                let machines = tauri.state::<Machines>().get_machines().await;
+                for raised in alerts.check(&tauri.state::<App>().state(), &machines) {
+                    let _ = notice::show(&tauri, notice::alert_text(&raised));
+                }
+                let next = alerts.active();
+                let cache = tauri.state::<Mutex<Vec<Alert>>>();
+                let mut shown = cache.lock().unwrap_or_else(|e| e.into_inner());
+                if *shown != next {
+                    shown.clone_from(&next);
+                    drop(shown);
+                    let tray = alert_tray.clone();
+                    let count = next.len();
+                    let _ = tauri.run_on_main_thread(move || {
+                        let _ = tray.alerts(count);
+                    });
+                    let _ = tauri.emit("alerts_changed", next);
                 }
             }
         }

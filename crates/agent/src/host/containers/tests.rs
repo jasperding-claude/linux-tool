@@ -113,6 +113,22 @@ fn refreshes_counters_each_tick_and_rebases_after_reset() {
 }
 
 #[test]
+fn a_new_container_at_the_same_path_has_no_baseline() {
+    let before = Counter {
+        inode: 1,
+        usage: 0,
+        time: Duration::ZERO,
+    };
+    let after = |inode| Counter {
+        inode,
+        usage: 2_000_000,
+        time: Duration::from_secs(1),
+    };
+    assert_eq!(after(1).cores(&before), Some(2.));
+    assert_eq!(after(2).cores(&before), None);
+}
+
+#[test]
 fn vanished_group_does_not_hide_survivors_or_keep_its_baseline() {
     let (_temp, root, dir) = setup();
     let path = docker(&dir, 5);

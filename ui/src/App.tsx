@@ -1,7 +1,7 @@
 import { Activity, useLayoutEffect, useRef, useState } from 'react';
 import type { AppState } from './types';
 import { NavigationContext, type Page } from './JobLinks';
-import { useAppState, useJobLinks, useMachines } from './hooks';
+import { useAlerts, useAppState, useJobLinks, useMachines } from './hooks';
 import { Machines } from './Machines';
 import { Dashboard } from './Dashboard';
 import { SettingsPage } from './SettingsPage';
@@ -11,6 +11,7 @@ export function App() {
   const { state, failed } = useAppState();
   const fleet = useMachines();
   const links = useJobLinks();
+  const alerts = useAlerts();
   const [pages, setPages] = useState<Page[]>([{ view: 'pr' }]);
   const machines = pages[pages.length - 1].view === 'machine';
   const sources = useRef<HTMLElement[]>([]);
@@ -42,7 +43,7 @@ export function App() {
       </div>
       {pages.map((page, i) => (
         <Activity key={i} mode={i === pages.length - 1 ? 'visible' : 'hidden'}>
-          <NavigationContext value={{ fleet, links, state, page, open, back: i ? back : undefined }}>
+          <NavigationContext value={{ fleet, links, alerts, state, page, open, back: i ? back : undefined }}>
             {page.view === 'machine' ? <Machines state={state} /> : <PullRequests state={state} />}
           </NavigationContext>
         </Activity>

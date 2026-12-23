@@ -45,6 +45,8 @@ pub struct Config {
     pub only_mine: bool,
     /// Which notifications to show.
     pub notifications: NotificationSettings,
+    /// Which machine problems to report.
+    pub alerts: AlertSettings,
 }
 
 impl Config {
@@ -103,6 +105,42 @@ impl NotificationSettings {
             NotificationKind::CiFailed => self.ci_failed,
             NotificationKind::CiPassed => self.ci_passed,
         }
+    }
+}
+
+/// Which machine problems to report, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlertSettings {
+    /// A file system is almost full.
+    pub disk_full: bool,
+    /// Usage in percent from which a disk counts as almost full.
+    pub disk_percent: u8,
+    /// Memory is nearly exhausted.
+    pub memory_low: bool,
+    /// A runner stopped.
+    pub runner_stopped: bool,
+    /// A machine cannot be reached.
+    pub offline: bool,
+}
+
+impl Default for AlertSettings {
+    fn default() -> Self {
+        Self {
+            disk_full: true,
+            disk_percent: 90,
+            memory_low: true,
+            runner_stopped: true,
+            offline: true,
+        }
+    }
+}
+
+impl AlertSettings {
+    /// Brings the threshold into the supported range.
+    pub fn sanitized(mut self) -> Self {
+        self.disk_percent = self.disk_percent.clamp(50, 99);
+        self
     }
 }
 
@@ -225,6 +263,7 @@ fn parse(bytes: &[u8]) -> Parsed {
     if !config.repos.iter().all(RepoId::is_valid) {
         return Parsed::Damaged;
     }
+    config.alerts = config.alerts.sanitized();
     for repo in std::mem::take(&mut config.repos) {
         config.add_repo(repo);
     }

@@ -1,5 +1,6 @@
 //! Desktop notifications.
 
+use pr_monitor_core::machines::{Problem, Raised};
 use pr_monitor_core::{Notification, NotificationKind};
 use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
@@ -28,6 +29,24 @@ pub fn text(notification: &Notification) -> Text {
     };
     Text {
         title: format!("{what}：{}/{} #{}", repo.owner, repo.name, event.number),
+        body,
+    }
+}
+
+/// Describes what is wrong with which machine.
+pub fn alert_text(raised: &Raised) -> Text {
+    let percent = raised.percent.unwrap_or_default();
+    let (what, body) = match &raised.problem {
+        Problem::DiskFull { mount } => ("磁盘将满", format!("{mount} 已用 {percent}%")),
+        Problem::MemoryLow => ("内存不足", format!("已用 {percent}%，持续超过 2 分钟")),
+        Problem::RunnerStopped { directory, name } => (
+            "runner 已停止",
+            name.as_ref().unwrap_or(directory).to_owned(),
+        ),
+        Problem::Offline => ("机器失联", "已断开超过 5 分钟".into()),
+    };
+    Text {
+        title: format!("{what}：{}", raised.machine),
         body,
     }
 }
@@ -95,6 +114,38 @@ mod tests {
         let (title, body) = text_of(NotificationKind::NewPr);
         assert_eq!(title, "新 PR：octo/hello #7");
         assert_eq!(body, "Fix <b>login</b>（alice）");
+    }
+
+    #[test]
+    fn alerts_name_the_machine_and_the_problem() {
+        let runner = |name: Option<&str>| Problem::RunnerStopped {
+            directory: "/ci".into(),
+            name: name.map(Into::into),
+        };
+        for (problem, percent, title, body) in [
+            (
+                Problem::DiskFull { mount: "/".into() },
+                Some(92),
+                "磁盘将满：CI",
+                "/ 已用 92%",
+            ),
+            (
+                Problem::MemoryLow,
+                Some(97),
+                "内存不足：CI",
+                "已用 97%，持续超过 2 分钟",
+            ),
+            (runner(Some("one")), None, "runner 已停止：CI", "one"),
+            (runner(None), None, "runner 已停止：CI", "/ci"),
+            (Problem::Offline, None, "机器失联：CI", "已断开超过 5 分钟"),
+        ] {
+            let text = alert_text(&Raised {
+                machine: "CI".into(),
+                problem,
+                percent,
+            });
+            assert_eq!((text.title.as_str(), text.body.as_str()), (title, body));
+        }
     }
 
     #[cfg(target_os = "linux")]

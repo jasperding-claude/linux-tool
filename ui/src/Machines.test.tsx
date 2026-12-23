@@ -12,6 +12,10 @@ let push: (m: MachineState) => void;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  backend.onAlertsChanged.mockResolvedValue(vi.fn());
+  backend.getAlerts.mockResolvedValue([]);
+  backend.onJobLinksChanged.mockResolvedValue(vi.fn());
+  backend.getJobLinks.mockResolvedValue([]);
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
   backend.getState.mockResolvedValue(appState());

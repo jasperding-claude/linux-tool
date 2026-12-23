@@ -1,9 +1,9 @@
 //! What the user interface can do, independent of any window toolkit.
 
 use crate::{
-    Clock, Command, Config, ConfigProblem, ConfigSaveError, ConfigStore, DataSource, ErrorKind,
-    GitHubError, JobLog, Monitor, MonitorHandle, Notification, NotificationSettings, RepoId,
-    Snapshot, Token, TokenStore, TokenStoreError,
+    AlertSettings, Clock, Command, Config, ConfigProblem, ConfigSaveError, ConfigStore, DataSource,
+    ErrorKind, GitHubError, JobLog, Monitor, MonitorHandle, Notification, NotificationSettings,
+    RepoId, Snapshot, Token, TokenStore, TokenStoreError,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,8 @@ pub struct Settings {
     pub only_mine: bool,
     /// Which notifications to show.
     pub notifications: NotificationSettings,
+    /// Which machine problems to report.
+    pub alerts: AlertSettings,
 }
 
 /// Everything the user interface needs. Never contains the token.
@@ -256,6 +258,7 @@ impl App {
         self.change(|inner| {
             inner.config.only_mine = settings.only_mine;
             inner.config.notifications = settings.notifications;
+            inner.config.alerts = settings.alerts.sanitized();
             inner.save();
             self.monitor.send(Command::SetOnlyMine(settings.only_mine));
         });
@@ -349,6 +352,7 @@ fn settings_of(config: &Config) -> Settings {
     Settings {
         only_mine: config.only_mine,
         notifications: config.notifications.clone(),
+        alerts: config.alerts.clone(),
     }
 }
 

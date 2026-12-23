@@ -68,6 +68,7 @@ fn file_holds_only_known_fields() {
         serde_json::json!({
             "version": 1,
             "repos": [{"owner": "octo", "name": "hello"}, {"owner": "octo", "name": "world"}],
+            "alerts": {"disk_full": true, "disk_percent": 90, "memory_low": true, "runner_stopped": true, "offline": true},
             "only_mine": true,
             "notifications": {"new_pr": true, "ci_started": false, "needs_attention": true,
                 "ci_failed": true, "ci_passed": true},
@@ -215,5 +216,26 @@ fn saved_machines_cannot_bypass_target_identity_or_count_checks() {
         let (_, config, problem) = ConfigStore::open(&path);
         assert!(matches!(problem, Some(ConfigProblem::Damaged { .. })));
         assert!(config.machines.is_empty());
+    }
+}
+
+#[test]
+fn settings_from_before_alerts_get_defaults_and_thresholds_are_limited() {
+    for (alerts, percent) in [
+        ("", 90),
+        (r#", "alerts": {"disk_percent": 10}"#, 50),
+        (r#", "alerts": {"disk_percent": 100}"#, 99),
+    ] {
+        let (_directory, path) = setup();
+        fs::write(&path, format!(r#"{{"version": 1, "repos": []{alerts}}}"#)).unwrap();
+        let (_, config, problem) = ConfigStore::open(&path);
+        assert_eq!(problem, None);
+        let expected = AlertSettings {
+            disk_percent: percent,
+            ..AlertSettings::default()
+        };
+        assert_eq!(config.alerts, expected);
+        assert!(expected.disk_full && expected.memory_low);
+        assert!(expected.runner_stopped && expected.offline);
     }
 }

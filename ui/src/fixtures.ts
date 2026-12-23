@@ -30,6 +30,7 @@ export const appState = (repos: Repo[] = [], values: Partial<AppState> = {}): Ap
   settings: {
     only_mine: false,
     notifications: { new_pr: true, ci_started: true, needs_attention: true, ci_failed: true, ci_passed: true },
+    alerts: { disk_full: true, disk_percent: 90, memory_low: true, runner_stopped: true, offline: true },
   },
   config_problem: null,
   settings_unsaved: false,

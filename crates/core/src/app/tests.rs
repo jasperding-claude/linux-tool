@@ -114,6 +114,11 @@ async fn everything_is_restored_after_a_restart() {
             ci_started: false,
             ..NotificationSettings::default()
         },
+        alerts: AlertSettings {
+            disk_percent: 100,
+            memory_low: false,
+            ..AlertSettings::default()
+        },
     });
     assert_eq!(setup.tokens.load(), Ok(Some(Token::new("ghp_x"))));
 
@@ -123,6 +128,8 @@ async fn everything_is_restored_after_a_restart() {
     })
     .await;
     assert!(state.settings.only_mine);
+    assert_eq!(state.settings.alerts.disk_percent, 99, "out of range");
+    assert!(!state.settings.alerts.memory_low);
     assert!(state.monitor.only_mine);
     assert!(!state.settings.notifications.ci_started);
     assert_eq!(state.monitor.repos[0].repo, RepoId::new("octo", "hello"));
@@ -289,6 +296,11 @@ async fn unwanted_notifications_are_recognized_at_once() {
         notifications: NotificationSettings {
             ci_started: false,
             ..NotificationSettings::default()
+        },
+        alerts: AlertSettings {
+            disk_percent: 100,
+            memory_low: false,
+            ..AlertSettings::default()
         },
     });
     assert!(!app.wants(&started));

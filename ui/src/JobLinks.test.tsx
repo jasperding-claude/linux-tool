@@ -18,6 +18,8 @@ const time = (ago: number) => new Date(Date.now() - ago).toISOString();
 
 beforeEach(() => {
   vi.resetAllMocks();
+  backend.onAlertsChanged.mockResolvedValue(vi.fn());
+  backend.getAlerts.mockResolvedValue([]);
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-01-01T00:01:00Z'));
   backend.onStateChanged.mockResolvedValue(vi.fn());

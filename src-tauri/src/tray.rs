@@ -110,6 +110,7 @@ impl Icon {
 #[derive(Default)]
 struct MachineRow {
     online: HashMap<String, bool>,
+    alerts: usize,
     shown: Option<String>,
 }
 
@@ -120,9 +121,17 @@ impl MachineRow {
         } else {
             self.online.remove(&id);
         }
+        self.text()
+    }
+
+    fn text(&self) -> Option<String> {
         let total = self.online.len();
         let connected = self.online.values().filter(|&&v| v).count();
-        (total > 0).then(|| format!("机器：{connected} 台在线，{} 台离线", total - connected))
+        let mut text = format!("机器：{connected} 台在线，{} 台离线", total - connected);
+        if self.alerts > 0 {
+            text += &format!("，{} 项告警", self.alerts);
+        }
+        (total > 0).then_some(text)
     }
 }
 
@@ -180,6 +189,21 @@ impl Tray {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let next = row.change(id, online);
+        self.show_row(&mut row, next)
+    }
+
+    /// Shows how many problems are unresolved. The icon stands for pull requests only.
+    pub fn alerts(&self, count: usize) -> tauri::Result<()> {
+        let mut row = self
+            .row
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        row.alerts = count;
+        let next = row.text();
+        self.show_row(&mut row, next)
+    }
+
+    fn show_row(&self, row: &mut MachineRow, next: Option<String>) -> tauri::Result<()> {
         if row.shown == next {
             return Ok(());
         }
@@ -223,8 +247,8 @@ fn tooltip(view: &View) -> String {
 mod tests {
     use super::*;
     use pr_monitor_core::{
-        overall_status, ErrorKind, NotificationSettings, PrView, RepoId, RepoView, Settings,
-        Snapshot,
+        overall_status, AlertSettings, ErrorKind, NotificationSettings, PrView, RepoId, RepoView,
+        Settings, Snapshot,
     };
 
     #[test]
@@ -238,6 +262,12 @@ mod tests {
         let text = row.change("c".into(), Some(false));
         assert_eq!(text.as_deref(), Some("机器：2 台在线，1 台离线"));
         assert_eq!(row.change("c".into(), Some(false)), text);
+        row.alerts = 2;
+        assert_eq!(
+            row.text().as_deref(),
+            Some("机器：2 台在线，1 台离线，2 项告警")
+        );
+        row.alerts = 0;
         assert_eq!(
             row.change("b".into(), Some(false)).as_deref(),
             Some("机器：1 台在线，2 台离线")
@@ -285,6 +315,7 @@ mod tests {
             settings: Settings {
                 only_mine: false,
                 notifications: NotificationSettings::default(),
+                alerts: AlertSettings::default(),
             },
             config_problem: None,
             settings_unsaved: false,

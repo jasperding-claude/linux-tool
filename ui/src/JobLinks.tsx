@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { useMachines } from './hooks';
 import { repoKey, repoName } from './text';
-import type { AppState, Job, JobLink, RepoId } from './types';
+import type { Alert, AppState, Job, JobLink, RepoId } from './types';
 
 /** Direct links preserve their source page until Back. */
 export type Page = { view: 'pr'; target?: JobLink } | { view: 'machine'; id?: string };
@@ -9,6 +9,7 @@ export type Page = { view: 'pr'; target?: JobLink } | { view: 'machine'; id?: st
 interface Navigation {
   fleet: ReturnType<typeof useMachines>;
   links: JobLink[];
+  alerts: Alert[];
   state: AppState;
   page: Page;
   open: (page: Page, source: HTMLElement) => void;

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import * as api from './api';
+import { AlertOptions } from './Alerts';
 import { useAction } from './hooks';
 import { AddRepoForm, Notices } from './parts';
 import { repoKey, repoName } from './text';
@@ -59,6 +60,8 @@ export function SettingsPage({ state, login, onClose }: { state: AppState; login
         ))}
         <TestNotification />
       </section>
+
+      <AlertOptions settings={settings} />
 
       <section aria-labelledby="token-title">
         <h2 id="token-title">Token</h2>
