@@ -91,8 +91,10 @@
 **通知**
 - 事件：新 PR、CI 开始、CI 失败、CI 通过、需要处理。
 - 应用启动或新增仓库后的首次成功获取只建立基线，不通知。
-- 去重键：`仓库 + PR 号 + head SHA + 各 run 的 id 与 attempt 集合 + 事件类型`。
-- `Queued → Running` 为开始；由非终态进入 `Failed`/`Passed` 为失败/通过。两次轮询间直接从无 run 变为终态时，只发终态通知。
+- 「周期」：一个 PR 的某个 head SHA 从首次离开 `NoChecks` 起，到进入终态（`Failed`、`Passed`、`Cancelled`）为止。终态后又回到 `Queued`、`Running` 或 `NeedsAttention` 时开始新周期。
+- CI 开始：周期内首次进入 `Running` 时通知（无论之前是 `NoChecks`、`Queued`、`NeedsAttention` 还是 `Unknown`），每周期最多一次；新增 run 不重复通知。
+- 需要处理：由其他状态进入 `NeedsAttention` 时通知，每周期最多一次。
+- 失败/通过：由非该终态进入 `Failed`/`Passed` 时通知，并以 `PR 号 + head SHA + 各 run 的 id 与 attempt 集合 + 事件类型` 去重，状态短暂变为 `Unknown` 再恢复不会重复。两次轮询间直接从无 run 变为终态时，只发终态通知，不补发「开始」。
 - 重跑允许再次通知；从 API 错误中恢复本身不触发通知。
 
 **结构**
@@ -109,6 +111,27 @@
 - PR 关闭或合并后移除其状态，不通知；重新打开不再算新 PR。
 - 基线按全部开放 PR 建立，「仅看我的」只在输出时过滤，因此切换该选项不会触发通知。
 - 获取 job 日志的错误（除 GitHub API 自身返回的限流外）不影响轮询状态。
+
+**实施拆分**（三步依次交付，各自验收）
+
+*P1-04a 通知判定* `core/src/notification.rs`
+- 每个仓库一个 `Notifier`，内部保存上次观察，不要求调用者传入旧快照。
+- `observe(&mut self, prs: &[PrObservation]) -> Vec<NotificationEvent>`。`PrObservation` 含 PR 号、标题、作者、head SHA、汇总状态、run 的 id/attempt 集合、`fresh`（本次是否成功获取 run）。`fresh = false` 时不产生 CI 状态转换。
+- `needs_confirmation(pr) -> bool`：是否有等待二次确认的 `Passed`。
+- 首次 `observe` 建立基线。事件按 PR 号、事件类型排序，保证输出稳定。已关闭 PR 的 CI 状态须清理，只保留已见过的 PR 号。
+
+*P1-04b 监控引擎* `core/src/engine/`
+- 不含异步、IO 和系统时间的状态机，当前时间作为参数传入：
+  - `handle_command(now, Command) -> Vec<Effect>`
+  - `handle_response(now, RequestId, Response) -> Vec<Effect>`
+  - `tick(now) -> Vec<Effect>`
+  - `next_wakeup() -> Option<DateTime<Utc>>`
+- `Effect` 为：发起请求（带唯一 `RequestId`）、更换数据源 Token、发送通知、发布快照。
+- 间隔、退避、限流、并发上限 4、请求排队、刷新合并、在途结果丢弃、过期标记、「仅看我的」过滤、快照与 `revision` 全部在引擎内决定。
+
+*P1-04c 异步驱动* `core/src/monitor.rs`
+- 薄封装：执行 `Effect`，把响应、命令和定时唤醒送回引擎；不含任何业务规则。
+- 数据源为 trait，`GitHubClient` 实现它。提供句柄用于发送命令、订阅快照与通知、停止。停止后取消并等待所有任务结束。
 
 **必测**：上述每条规则；用假时钟验证间隔、退避和限流；`Failed` 后其他 run 继续完成不重复通知；新 push 的竞态。
 
