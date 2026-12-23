@@ -121,3 +121,96 @@ fn messages_that_the_other_side_would_refuse_are_not_encoded() {
     assert_eq!(with_mount(MAX_LINE - overhead).unwrap().len(), MAX_LINE + 1);
     assert_eq!(with_mount(MAX_LINE - overhead + 1), Err(LineTooLong));
 }
+
+const OLD_SAMPLE: &str = r#"{"type":"sample","time":123,"host":{"cpu":{"busy":1.5,"iowait":0.0,"steal":0.0},"memory":null,"load":null,"network":null,"disks":[],"disk_io":null},"runners":[],"processes_restricted":false}"#;
+const OLD_HISTORY: &str = r#"{"type":"history","request_id":2,"interval":10000,"host":[{"time":0,"cpu":{"avg":1.5,"max":2.0},"memory":null,"received":null,"sent":null,"read":null,"written":null}],"disks":[],"runners":[]}"#;
+
+#[test]
+fn new_desktop_accepts_old_sample_and_history() {
+    assert_eq!(crate::VERSION, 1);
+    let AgentMessage::Sample(s) = serde_json::from_str(OLD_SAMPLE).unwrap() else {
+        panic!()
+    };
+    assert_eq!(s.host.containers, None);
+    assert_eq!(s.host.cpu.unwrap().busy, 1.5);
+    let AgentMessage::History(h) = serde_json::from_str(OLD_HISTORY).unwrap() else {
+        panic!()
+    };
+    assert_eq!(h.host[0].container_cpu, None);
+    assert_eq!(h.host[0].container_memory, None);
+    assert_eq!(h.host[0].cpu.unwrap().max, 2.);
+}
+
+#[test]
+fn old_desktop_ignores_new_sample_and_history_fields() {
+    #[derive(Deserialize, Serialize)]
+    struct OldHost {
+        cpu: Option<Cpu>,
+        memory: Option<Memory>,
+        load: Option<Load>,
+        network: Option<Network>,
+        disks: Option<Vec<Disk>>,
+        disk_io: Option<DiskIo>,
+    }
+    #[derive(Deserialize, Serialize)]
+    struct OldPoint {
+        time: i64,
+        cpu: Option<Stat>,
+        memory: Option<Stat>,
+        received: Option<Stat>,
+        sent: Option<Stat>,
+        read: Option<Stat>,
+        written: Option<Stat>,
+    }
+    #[derive(Deserialize, Serialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum OldMessage {
+        Sample {
+            time: i64,
+            host: OldHost,
+            runners: Vec<RunnerSample>,
+            processes_restricted: bool,
+        },
+        History {
+            request_id: u64,
+            interval: u64,
+            host: Vec<OldPoint>,
+            disks: Vec<DiskHistory>,
+            runners: Vec<RunnerHistory>,
+        },
+    }
+    for old in [OLD_SAMPLE, OLD_HISTORY] {
+        let mut message: AgentMessage = serde_json::from_str(old).unwrap();
+        match &mut message {
+            AgentMessage::Sample(s) => {
+                s.host.containers = Some(Containers::Ready {
+                    count: 1,
+                    cpu: Some(1.),
+                    memory: 500,
+                    items: vec![Container {
+                        id: "123456789abc".into(),
+                        cpu: Some(1.),
+                        memory: 500,
+                        processes: 2,
+                        possible_job: true,
+                    }],
+                })
+            }
+            AgentMessage::History(h) => {
+                h.host[0].container_cpu = Some(Stat { avg: 1., max: 2. });
+                h.host[0].container_memory = Some(Stat {
+                    avg: 500.,
+                    max: 600.,
+                });
+            }
+            _ => unreachable!(),
+        }
+        let line = message.to_line().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<AgentMessage>(&line).unwrap(),
+            message
+        );
+        let decoded: OldMessage = serde_json::from_slice(&line).unwrap();
+        assert_eq!(value(&decoded), serde_json::from_str::<Value>(old).unwrap());
+    }
+}

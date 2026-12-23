@@ -64,7 +64,7 @@ export function Chart({ title, metrics, current, total, points, interval, from, 
       max: values.length ? Math.max(...values.map((p) => p.max)) : null,
     };
   }), [metrics, points, interval]);
-  const cpu = metrics[0] === 'cpu';
+  const cpu = metrics[0] === 'cpu' || metrics[0] === 'container_cpu';
   const format = (n?: number | null) => cpu ? cores(n) : bytes(n, metrics.length === 2);
   const { ticks, ceiling } = scale(Math.max(...lines.map((l) => l.max ?? 0)), cpu, total);
   const right = width - (metrics.length === 2 ? 40 : 20);

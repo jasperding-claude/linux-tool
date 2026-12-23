@@ -138,6 +138,7 @@ export const RUNNER: Record<RunnerState, string> = {
   busy: '执行中', idle: '空闲', not_running: '未运行', unknown: '未知',
 };
 export const METRIC: Record<Metric, string> = {
+  container_cpu: '容器 CPU', container_memory: '容器内存',
   cpu: 'CPU', memory: '内存', received: '接收', sent: '发送', read: '读取', written: '写入',
 };
 

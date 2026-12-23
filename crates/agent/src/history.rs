@@ -1,7 +1,7 @@
 //! Ten-second measurements kept for one day.
 
 use pr_monitor_protocol::{
-    AgentMessage, DiskHistory, DiskPoint, GetHistory, History, HostPoint, LineTooLong,
+    AgentMessage, Containers, DiskHistory, DiskPoint, GetHistory, History, HostPoint, LineTooLong,
     RunnerHistory, RunnerPoint, RunnerState, Sample, Stat,
 };
 use std::{
@@ -61,7 +61,7 @@ struct Runner {
 #[derive(Clone, Default)]
 struct Bucket {
     time: i64,
-    host: [Values; 6],
+    host: [Values; 8],
     disks: Vec<(String, Option<f64>)>,
     runners: Vec<Runner>,
 }
@@ -80,13 +80,24 @@ impl Bucket {
 
     fn add(&mut self, sample: &Sample) {
         let host = &sample.host;
-        let [cpu, memory, received, sent, read, written] = &mut self.host;
+        let [cpu, memory, received, sent, read, written, container_cpu, container_memory] =
+            &mut self.host;
         cpu.add(host.cpu.map(|v| v.busy));
         memory.add(host.memory.map(|v| v.used as f64));
         received.add(host.network.map(|v| v.received as f64));
         sent.add(host.network.map(|v| v.sent as f64));
         read.add(host.disk_io.map(|v| v.read as f64));
         written.add(host.disk_io.map(|v| v.written as f64));
+        if let Some(Containers::Ready {
+            count: 1..,
+            cpu,
+            memory,
+            ..
+        }) = &host.containers
+        {
+            container_cpu.add(*cpu);
+            container_memory.add(Some(*memory as f64));
+        }
         if let Some(disks) = &host.disks {
             self.disks.clear();
             for disk in disks {
@@ -191,7 +202,8 @@ impl Archive {
                 point.merge(bucket);
             }
             let time = group[0].time;
-            let [cpu, memory, received, sent, read, written] = point.host.map(Values::stat);
+            let [cpu, memory, received, sent, read, written, container_cpu, container_memory] =
+                point.host.map(Values::stat);
             host.push(HostPoint {
                 time,
                 cpu,
@@ -200,6 +212,8 @@ impl Archive {
                 sent,
                 read,
                 written,
+                container_cpu,
+                container_memory,
             });
             for (mount, used) in point.disks {
                 disks

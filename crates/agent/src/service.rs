@@ -112,7 +112,7 @@ async fn serve(
                 let (runners, processes_restricted) = sampler.sample(&root, config, elapsed, time);
                 let mut sample = Sample {
                     time,
-                    host: host.sample(elapsed),
+                    host: host.sample_with_runners(elapsed, &runners, processes_restricted),
                     runners,
                     processes_restricted,
                 };

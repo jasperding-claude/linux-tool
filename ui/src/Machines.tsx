@@ -3,6 +3,7 @@ import * as api from './api';
 import { RunningJob, useNavigation } from './JobLinks';
 import { useAction, useNow } from './hooks';
 import { Notices } from './parts';
+import { ContainerList } from './ContainerList';
 import { MachineCharts } from './MachineCharts';
 import { bytes, CONNECTION, cores, diskLabel, FAILURE, formatClock, formatDuration, INSTALL, RUNNER, runnerSummary, usage } from './text';
 import type { AppState, MachineState, RunnerSample } from './types';
@@ -155,6 +156,7 @@ function MachineDetail({ machine, now, onBack, onEdit, linked }: {
       {!sample?.runners.length && !sample?.processes_restricted && <p>{runnerSummary(machine)}</p>}
       <ul>{sample?.runners.map((r) => <Runner id={id} key={r.directory} runner={r} now={now} />)}</ul>
       <p className="help">「空闲」只表示本机进程在运行，无法确认 GitHub 连接。job 占用不含 Docker 容器，内存合计为约数，共享内存可能重复计算。</p>
+      {host?.containers && <ContainerList data={host.containers} />}
       <MachineCharts key={target + ':' + hello?.start_id} machine={machine} />
     </>
   );

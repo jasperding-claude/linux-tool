@@ -1,5 +1,6 @@
 //! Resources of the whole machine.
 
+mod containers;
 mod cpu;
 mod disks;
 mod memory;
@@ -15,6 +16,7 @@ use traffic::Traffic;
 /// Measures the machine. Each value fails on its own.
 pub struct HostSampler {
     root: Root,
+    containers: containers::Sampler,
     cpu: Option<CpuTimes>,
     network: Traffic,
     disk_io: Traffic,
@@ -26,6 +28,7 @@ impl HostSampler {
     pub fn new(root: Root) -> Self {
         Self {
             root,
+            containers: containers::Sampler::default(),
             cpu: None,
             network: Traffic::default(),
             disk_io: Traffic::default(),
@@ -35,6 +38,15 @@ impl HostSampler {
 
     /// Takes a sample without blocking. `now` comes from a monotonic clock.
     pub fn sample(&mut self, now: Duration) -> HostSample {
+        self.sample_with_runners(now, &[], false)
+    }
+
+    pub(crate) fn sample_with_runners(
+        &mut self,
+        now: Duration,
+        runners: &[pr_monitor_protocol::RunnerSample],
+        restricted: bool,
+    ) -> HostSample {
         let times = CpuTimes::read(&self.root);
         let cpu = times
             .as_ref()
@@ -44,6 +56,7 @@ impl HostSampler {
             self.cpu = times;
         }
         HostSample {
+            containers: Some(self.containers.sample(&self.root, now, runners, restricted)),
             cpu,
             memory: memory::read_memory(&self.root),
             load: memory::read_load(&self.root),

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import * as api from './api';
 import { appState, history, machine, point, runner, sample } from './fixtures';
-import type { History, MachineState, Reason } from './types';
+import type { Containers, History, MachineState, Reason } from './types';
 
 vi.mock('./api');
 const backend = vi.mocked(api);
@@ -250,4 +250,44 @@ it('recovers from a history error and stops refreshing back on the list', async 
   await click(/返回列表/);
   await act(async () => vi.advanceTimersByTimeAsync(10000));
   expect(backend.getMachineHistory).toHaveBeenCalledTimes(2);
+});
+
+it('distinguishes old agents, unsupported, empty and failed container samples without empty charts', async () => {
+  await detail();
+  expect(screen.queryByText('机器上的容器')).toBeNull();
+  const states: [Containers, string][] = [
+    [{ status: 'unsupported' }, '不支持容器统计'],
+    [{ status: 'ready', count: 0, cpu: 0, memory: 0, items: [] }, '没有容器'],
+    [{ status: 'failed' }, '容器统计读取失败'],
+  ];
+  states.forEach(([containers, label], i) => {
+    act(() => push(machine({ revision: i + 2, sample: sample({ host: { ...sample().host, containers } }) })));
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.queryByRole('img', { name: /容器/ })).toBeNull();
+  });
+});
+
+it('shows plain container IDs, tentative hints and separate totals with gaps and keyboard readings', async () => {
+  const containers = {
+    status: 'ready' as const, count: 53, cpu: 5, memory: 2 ** 30,
+    items: Array.from({ length: 50 }, (_, i) => ({
+      id: i ? String(i) : '<b>id</b>', cpu: null, memory: 2048, processes: 7, possible_job: i === 0,
+    })),
+  };
+  const stats = { container_cpu: { avg: 1.5, max: 4 }, container_memory: { avg: 1024, max: 2048 } };
+  backend.getMachineHistory.mockResolvedValue(history([point(30000, stats), point(20000), point(10000, stats)]));
+  await detail({ sample: sample({ host: { ...sample().host, containers } }) });
+  expect(screen.getByText('共 53 个容器（按内存列出前 50 个）')).toBeVisible();
+  expect(screen.getByText('CPU 合计 5.0 核')).toBeVisible();
+  expect(screen.getByText('内存合计 1 GiB')).toBeVisible();
+  const row = screen.getByText('<b>id</b>').closest('li');
+  expect(row).toHaveTextContent('CPU —内存 2 KiB进程 7可能属于当前 job');
+  expect(screen.getByText('可能属于当前 job')).toBeVisible();
+  const cpu = screen.getByRole('img', { name: '容器合计 CPU 历史曲线' });
+  expect(cpu.querySelectorAll('circle')).toHaveLength(2);
+  expect(cpu).toHaveAccessibleDescription(/当前 5.0 核.*平均 1.5 核.*最高 4.0 核/);
+  fireEvent.keyDown(cpu, { key: 'ArrowLeft' });
+  expect(screen.getByText('容器 CPU 平均 — · 最高 —')).toBeVisible();
+  expect(screen.getByRole('img', { name: '容器合计内存 历史曲线' }))
+    .toHaveAccessibleDescription(/当前 1 GiB.*平均 1 KiB.*最高 2 KiB/);
 });

@@ -108,6 +108,46 @@ pub struct HostSample {
     pub disks: Option<Vec<Disk>>,
     /// Traffic of all physical disks.
     pub disk_io: Option<DiskIo>,
+    /// Absent on agents predating container statistics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub containers: Option<Containers>,
+}
+
+/// Container measurements independent of runner process trees.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Containers {
+    /// No unified cgroup hierarchy.
+    Unsupported,
+    /// A successful scan, possibly empty.
+    Ready {
+        /// Number before truncation.
+        count: u32,
+        /// Cores across all containers, once all baselines are available.
+        cpu: Option<f64>,
+        /// Working set across all containers in bytes.
+        memory: u64,
+        /// Up to 50 containers in descending memory order.
+        items: Vec<Container>,
+    },
+    /// Discovery or measurement failed.
+    #[serde(other)]
+    Failed,
+}
+
+/// One outermost container on the machine.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Container {
+    /// First twelve hexadecimal digits.
+    pub id: String,
+    /// Cores since the previous measurement.
+    pub cpu: Option<f64>,
+    /// Working set in bytes.
+    pub memory: u64,
+    /// Tasks in the cgroup.
+    pub processes: u64,
+    /// Timing suggests a possible association, never ownership.
+    pub possible_job: bool,
 }
 
 /// CPU usage in cores.
@@ -287,6 +327,12 @@ pub struct HostPoint {
     pub read: Option<Stat>,
     /// Bytes written to disks per second.
     pub written: Option<Stat>,
+    /// Total container cores while containers were present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_cpu: Option<Stat>,
+    /// Total container working set in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container_memory: Option<Stat>,
 }
 
 /// Usage of one file system over time.

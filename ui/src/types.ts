@@ -135,7 +135,16 @@ export interface Hello {
 
 export interface Disk { mount: string; space: { used: number; available: number } | null }
 
+export type Containers =
+  | { status: 'unsupported' }
+  | { status: 'failed' }
+  | {
+    status: 'ready'; count: number; cpu: number | null; memory: number;
+    items: { id: string; cpu: number | null; memory: number; processes: number; possible_job: boolean }[];
+  };
+
 export interface HostSample {
+  containers?: Containers | null;
   cpu: { busy: number; iowait: number; steal: number } | null;
   memory: { used: number; total: number; swap_used: number | null; swap_total: number | null } | null;
   load: { one: number; five: number; fifteen: number } | null;
@@ -179,8 +188,10 @@ export interface MachineState {
 }
 
 export interface Stat { avg: number; max: number }
-export type Metric = 'cpu' | 'memory' | 'received' | 'sent' | 'read' | 'written';
-export type HostPoint = { time: number } & Record<Metric, Stat | null>;
+type HostMetric = 'cpu' | 'memory' | 'received' | 'sent' | 'read' | 'written';
+type ContainerMetric = 'container_cpu' | 'container_memory';
+export type Metric = HostMetric | ContainerMetric;
+export type HostPoint = { time: number } & Record<HostMetric, Stat | null> & Partial<Record<ContainerMetric, Stat | null>>;
 
 export interface History {
   request_id: number;

@@ -157,6 +157,8 @@ impl Cache {
                 sent: stat(group, |p| p.sent),
                 read: stat(group, |p| p.read),
                 written: stat(group, |p| p.written),
+                container_cpu: stat(group, |p| p.container_cpu),
+                container_memory: stat(group, |p| p.container_memory),
             },
         );
         let disks = self

@@ -190,3 +190,36 @@ fn job_host_and_runner_share_half_open_desktop_window() {
         [13000, 23000]
     );
 }
+
+#[test]
+fn cached_container_totals_merge_across_pages_and_skip_missing_values() {
+    let mut cache = Cache {
+        page_size: Some(20000),
+        ..Cache::default()
+    };
+    for (id, host) in [
+        (
+            1,
+            json!([{"time":0}, {"time":10000,"container_cpu":{"avg":1.0,"max":5.0},"container_memory":{"avg":10.0,"max":20.0}}]),
+        ),
+        (
+            2,
+            json!([{"time":20000,"container_cpu":{"avg":3.0,"max":4.0},"container_memory":{"avg":20.0,"max":40.0}}]),
+        ),
+    ] {
+        let q = cache.request(DAY, 0).unwrap();
+        assert_eq!(q.request_id, id);
+        assert!(cache.accept(
+            serde_json::from_value(json!({
+                "request_id": id, "interval":10000, "host":host, "disks":[], "runners":[]
+            }))
+            .unwrap()
+        ));
+    }
+    let h = cache.range(0, 30000, 0, 1);
+    assert_eq!(h.host[0].container_cpu, Some(Stat { avg: 2., max: 5. }));
+    assert_eq!(
+        h.host[0].container_memory,
+        Some(Stat { avg: 15., max: 40. })
+    );
+}

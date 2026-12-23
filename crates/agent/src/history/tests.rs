@@ -30,6 +30,7 @@ fn sample(time: i64, n: u64) -> Sample {
             }),
         }]),
         load: None,
+        containers: None,
     };
     let runners = (0..4)
         .map(|i| RunnerSample {
@@ -216,4 +217,46 @@ fn oversized_history_is_reaggregated_to_fit() {
     let text = std::str::from_utf8(reader.next_line().unwrap().unwrap()).unwrap();
     assert!(text.contains("\"interval\":20000"));
     assert!(text.contains("\"time\":15980000"));
+}
+
+#[test]
+fn container_totals_merge_without_individual_ids_or_empty_points() {
+    let mut archive = Archive::default();
+    for (time, count, cpu, memory) in [
+        (0, 0, Some(0.), 0),
+        (10000, 1, None, 5),
+        (12000, 1, Some(3.), 10),
+        (20000, 1, Some(1.), 3),
+    ] {
+        let mut s = sample(time, 1);
+        s.host.containers = Some(Containers::Ready {
+            count,
+            cpu,
+            memory,
+            items: (0..count)
+                .map(|_| Container {
+                    id: "abcdef123456".into(),
+                    cpu,
+                    memory,
+                    processes: 1,
+                    possible_job: false,
+                })
+                .collect(),
+        });
+        archive.record(&s);
+    }
+    let raw = archive.query(request(3));
+    assert_eq!(raw.host[0].container_cpu, None);
+    assert_eq!(raw.host[0].container_memory, None);
+    assert_eq!(
+        raw.host[1].container_memory,
+        Some(Stat { avg: 7.5, max: 10. })
+    );
+    let line = archive.answer(request(1)).unwrap();
+    assert!(!std::str::from_utf8(&line).unwrap().contains("abcdef123456"));
+    let AgentMessage::History(h) = serde_json::from_slice(&line).unwrap() else {
+        panic!()
+    };
+    assert_eq!(h.host[0].container_cpu, Some(Stat { avg: 2., max: 3. }));
+    assert_eq!(h.host[0].container_memory, Some(Stat { avg: 6., max: 10. }));
 }

@@ -46,6 +46,7 @@ fn sample() -> AgentMessage {
                 }),
             }]),
             disk_io: None,
+            containers: None,
         },
         runners: vec![RunnerSample {
             directory: "/srv/runner".into(),
@@ -77,6 +78,8 @@ fn history() -> AgentMessage {
             sent: stat,
             read: stat,
             written: None,
+            container_cpu: None,
+            container_memory: None,
         }],
         disks: vec![DiskHistory {
             mount: "/".into(),

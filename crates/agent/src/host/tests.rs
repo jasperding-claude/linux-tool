@@ -120,7 +120,10 @@ fn nothing_at_all_is_survivable() {
     for second in 0..3 {
         assert_eq!(
             sampler.sample(Duration::from_secs(second)),
-            HostSample::default()
+            HostSample {
+                containers: Some(pr_monitor_protocol::Containers::Failed),
+                ..HostSample::default()
+            }
         );
     }
 }

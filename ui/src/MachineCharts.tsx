@@ -8,6 +8,8 @@ const charts: { title: string; keys: Metric[] }[] = [
   { title: '内存', keys: ['memory'] },
   { title: '网络', keys: ['received', 'sent'] },
   { title: '磁盘 IO', keys: ['read', 'written'] },
+  { title: '容器合计 CPU', keys: ['container_cpu'] },
+  { title: '容器合计内存', keys: ['container_memory'] },
 ];
 
 /** History uses desktop timestamps, including the current machine's clock correction. */
@@ -15,14 +17,16 @@ export function MachineCharts({ machine }: { machine: MachineState }) {
   const [hours, setHours] = useState(1);
   const { data, failed } = useHistory(machine.id, hours);
   const host = machine.sample?.host;
+  const containers = host?.containers?.status === 'ready' ? host.containers : undefined;
   const current = {
+    container_cpu: containers?.cpu ?? undefined, container_memory: containers?.memory,
     cpu: host?.cpu?.busy, memory: host?.memory?.used,
     received: host?.network?.received, sent: host?.network?.sent,
     read: host?.disk_io?.read, written: host?.disk_io?.written,
   };
   const capacity = (key: Metric) => {
-    if (key === 'cpu') return machine.hello?.cpu_cores;
-    if (key === 'memory') return host?.memory?.total ?? machine.hello?.memory_total;
+    if (key === 'cpu' || key === 'container_cpu') return machine.hello?.cpu_cores;
+    if (key === 'memory' || key === 'container_memory') return host?.memory?.total ?? machine.hello?.memory_total;
   };
   return (
     <section>
@@ -40,7 +44,9 @@ export function MachineCharts({ machine }: { machine: MachineState }) {
         <>
           <p className="help">实线为平均值，浅色区域为最高值。悬停或聚焦后按左右方向键读数。</p>
           <div className="charts">
-            {charts.map(({ title, keys }) => (
+            {charts.filter(({ keys: [key] }) =>
+              !key.startsWith('container_') || data.history.host.some((point) => point[key] != null)
+            ).map(({ title, keys }) => (
               <Chart key={title} title={title} metrics={keys} current={current} total={capacity(keys[0])}
                 points={data.history.host} interval={data.history.interval} from={data.from} to={data.to} />
             ))}
