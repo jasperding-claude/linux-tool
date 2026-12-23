@@ -1,0 +1,119 @@
+# 第一阶段：PR 监控
+
+完成标准：在 Mac 上填写 Token、添加仓库后，能看到开放的 PR 及其 workflow → job → step 状态，并在 CI 开始、失败、通过时收到系统通知。
+
+顺序：P1-01 → 02 → 03 → 04 → 05 → 06 → 07
+
+---
+
+## P1-01 工程骨架
+建立 Cargo workspace（`crates/core`、`src-tauri`）和 `ui`（React + TypeScript + Vite + Vitest），以及 GitHub Actions 检查流程。
+
+**验收**
+- `AGENTS.md` 中的检查命令全部通过。
+- CI 在 Ubuntu 运行全部检查（安装 Tauri 所需系统库），在 macOS 执行 `cargo check --workspace`；workflow 权限仅 `contents: read`。
+- 应用能打开一个窗口；README 写明开发环境与启动命令。
+
+## P1-02 GitHub 客户端（`core`）
+| 用途 | 请求 |
+|---|---|
+| 验证 Token、取得登录名 | `GET /user` |
+| 开放的 PR | `GET /repos/{o}/{r}/pulls?state=open&sort=updated&direction=desc&per_page=100` |
+| PR 对应的 run | `GET /repos/{o}/{r}/actions/runs?head_sha={sha}&per_page=100` |
+| run 的 job 和 step | `GET /repos/{o}/{r}/actions/runs/{id}/jobs?filter=latest&per_page=100` |
+| 已完成 job 的日志 | `GET /repos/{o}/{r}/actions/jobs/{id}/logs` |
+
+- base URL 可配置；发送 `Accept: application/vnd.github+json`、`X-GitHub-Api-Version`（固定为一个常量）和通用 User-Agent（不含用户信息）。
+- 列表按 `Link` 头的 `rel="next"` 翻页；只跟随与 base URL 同源的链接。
+- 以「认证身份 + 完整 URL」为键在内存缓存 ETag、响应体和 `Link` 头，304 时使用缓存。更换 Token 时清空。
+- 日志接口返回 302，跳转目标请求**不得携带 Authorization**。日志最多保留末尾 1 MiB，并标明已截断。
+- 错误类型：`Unauthorized`、`Forbidden`、`NotFound`、`RateLimited{retry_at}`、`Network`、`Server`、`Decode`。
+- 限流判定：429，或 403 且（带 `retry-after`，或 `x-ratelimit-remaining: 0`，或正文表明 secondary rate limit）。`retry_at` 依次取 `retry-after`、`x-ratelimit-reset`，都没有则为当前时间加 60 秒。
+
+**必测**
+- 多页合并；跨源 `next` 链接被拒绝。
+- 304 使用缓存且仍能继续翻页；换 Token 后不复用缓存。
+- 普通 403 与限流 403 的区分；每种错误类型。
+- 日志跳转不泄露 Token；超长日志截断不破坏 UTF-8。
+- 错误的 Display/Debug 输出不含 Token。
+- 未知的 `status`/`conclusion` 值不会导致解析失败。
+
+## P1-03 状态模型与汇总（`core`）
+每个 workflow 只取最新的 run（同一 `workflow_id` + `event` 取 `run_number` 最大者，再取 `run_attempt` 最大者）。PR 状态按下表自上而下匹配：
+
+| 条件 | 状态 |
+|---|---|
+| 无 run | `NoChecks` |
+| 任一 run 结论为 `failure`、`timed_out`、`startup_failure` | `Failed` |
+| 任一 run 结论为 `action_required`，或状态为 `waiting` | `NeedsAttention` |
+| 任一 run 状态为 `in_progress` | `Running` |
+| 任一 run 未完成（`queued`、`pending`、`requested` 等） | `Queued` |
+| 任一 run 结论为 `cancelled`、`stale` | `Cancelled` |
+| 全部为 `success`、`neutral`、`skipped` | `Passed` |
+| 其他 | `Unknown` |
+
+菜单栏总体状态取所有可见 PR 中优先级最高者：`Failed > NeedsAttention > Running > Queued > Unknown > Cancelled > Passed > NoChecks`；无可见 PR 时为 `NoChecks`。
+
+耗时：未开始为空；进行中为当前时间减开始时间；完成为结束减开始；结果为负时按 0。
+
+**必测**：表中每一行；失败与运行中并存；重跑后旧失败被覆盖；未知值归为 `Unknown`；总体优先级；耗时各情形。
+
+## P1-04 轮询与通知判定（`core`）
+**轮询**（每个仓库独立）
+- PR 列表每 60 秒刷新一次；存在 `Running`、`Queued`、`NeedsAttention` 的 PR 时，这些 PR 的 run/job 每 10 秒刷新。
+- 每次列表刷新时，同时刷新所有可见 PR 的 run，以发现新启动的 CI。job 仅对未完成的 run，或用户打开详情时获取。
+- 全局最多 4 个并发请求；同一仓库的刷新不重叠；支持手动立即刷新。
+- `RateLimited`：全局暂停至 `retry_at`，手动刷新也不得绕过。
+- `x-ratelimit-remaining` 低于 `x-ratelimit-limit` 的 10% 时，所有间隔放大为 5 倍。
+- `Network`/`Server`：从 10 秒起指数退避，上限 5 分钟，成功后复位。
+- `Unauthorized`：停止所有轮询，直到更换 Token。`Forbidden`/`NotFound`：仅标记该仓库出错，每 5 分钟重试。
+- 单个仓库出错不影响其他仓库；失败时保留上次数据，并标记为过期及显示原因。
+- head SHA 变化后丢弃旧 SHA 的在途结果。
+
+**通知**
+- 事件：新 PR、CI 开始、CI 失败、CI 通过、需要处理。
+- 应用启动或新增仓库后的首次成功获取只建立基线，不通知。
+- 去重键：`仓库 + PR 号 + head SHA + 各 run 的 id 与 attempt 集合 + 事件类型`。
+- `Queued → Running` 为开始；由非终态进入 `Failed`/`Passed` 为失败/通过。两次轮询间直接从无 run 变为终态时，只发终态通知。
+- 重跑允许再次通知；从 API 错误中恢复本身不触发通知。
+
+**必测**：上述每条规则；用假时钟验证间隔、退避和限流；`Failed` 后其他 run 继续完成不重复通知；新 push 的竞态。
+
+## P1-05 配置与持久化（`core` + `src-tauri`）
+- Token 存系统钥匙串，通过 trait 抽象，测试用内存实现。
+- 其他配置以带 `version` 字段的 JSON 存在应用数据目录：仓库列表、仅看我的 PR（默认关闭）、各通知类型开关（默认开启）。
+- 原子写入（临时文件 + rename）；文件损坏时备份原文件并使用默认值，向用户提示。
+- 仓库输入接受 `owner/repo` 和 `https://github.com/owner/repo(.git)`，忽略大小写去重，拒绝其他主机和多余路径。
+- 不持久化 PR 数据；重启后重新获取。
+
+**必测**：读写往返、损坏恢复、版本过新时不覆盖原文件、输入解析与去重、配置文件中不含 Token。
+
+## P1-06 界面（`ui` + Tauri command/event）
+**接口**：`get_state`、`set_token`、`clear_token`、`add_repo`、`remove_repo`、`update_settings`、`refresh`、`open_pr_detail`、`get_job_log`；状态变化通过 `state_changed` 事件推送完整快照，快照带递增 `revision`，前端忽略旧版本。不得有任何返回 Token 的接口。
+
+**页面**
+- 首次使用：Token 输入与验证。提示使用细粒度 Token，仓库权限为 Pull requests: read、Actions: read（Metadata: read 自动包含）。
+- 主页面：左侧仓库与筛选，右侧 PR 列表（标题、编号、作者、分支、状态、耗时、更新时间）。
+- PR 详情：workflow → job → step 逐级展开，显示 `runner_name`；完成的 job 可看日志；运行中的 job 说明日志在完成后可用。
+- 设置：Token、仓库、通知。
+- 需处理：加载中、无仓库、无 PR、无 CI、数据过期、无权限、限流（显示恢复时间）。
+- 界面为中文，跟随系统深浅色；状态同时用图标和文字，不能只靠颜色；可用键盘操作。
+
+**必测**：各状态的渲染；筛选；展开与日志；忽略旧 `revision`；含 HTML 的 PR 标题按文本显示。
+
+## P1-07 桌面集成（`src-tauri`）
+- 托盘图标反映总体状态；菜单包含进行中/失败数量、打开主窗口、立即刷新、退出。
+- 关闭窗口时隐藏到托盘，轮询继续；从菜单退出才结束进程。
+- 单实例运行；系统从休眠恢复后立即刷新一次（仍遵守限流）。
+- 发送系统通知并遵守设置；通知权限被拒绝时在设置页提示。
+- 点击「在 GitHub 打开」用系统浏览器，仅允许 `https://github.com/` 链接。
+- Tauri capabilities 只开放实际用到的权限，启用 CSP。
+
+**自动测试**：托盘文案与图标映射、URL 白名单、通知内容生成。
+
+**Mac 人工验收**（由用户执行，Codex 须在交付说明中标为未验证）
+- [ ] Token 重启后仍有效，且钥匙串中可见
+- [ ] 提交测试 PR 后 70 秒内出现在列表中
+- [ ] CI 开始、失败、通过各收到一次通知
+- [ ] 关闭窗口后仍能收到通知；合盖唤醒后会刷新
+- [ ] 深色与浅色菜单栏下图标清晰
