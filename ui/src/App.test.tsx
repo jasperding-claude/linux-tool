@@ -20,7 +20,7 @@ beforeEach(() => {
   });
   for (const action of [
     backend.setToken, backend.clearToken, backend.addRepo, backend.removeRepo, backend.updateSettings,
-    backend.refresh, backend.openPrDetail, backend.closePrDetail,
+    backend.refresh, backend.openPrDetail, backend.closePrDetail, backend.openOnGitHub, backend.sendTestNotification,
   ]) action.mockResolvedValue(undefined);
 });
 afterEach(cleanup);
@@ -327,6 +327,25 @@ describe('details', () => {
     expect(screen.getByRole('button', { name: '查看日志' })).toBeEnabled();
   });
 
+  it('opens GitHub pages through the backend', async () => {
+    const url = (path: string) => `https://github.com/octo/a/${path}`;
+    const { container } = await open([repo('a', {
+      prs: [pull({
+        html_url: url('pull/7'),
+        runs: [run({ html_url: url('actions/runs/5'), jobs: [job({ html_url: url('actions/runs/5/job/50') })] })],
+      })],
+    })]);
+    await click('在 GitHub 打开 PR #7');
+    await click('在 GitHub 打开 workflow CI');
+    backend.openOnGitHub.mockRejectedValue({ code: 'link_not_allowed' });
+    await click('在 GitHub 打开 job build');
+    expect(backend.openOnGitHub.mock.calls.flat()).toEqual([
+      url('pull/7'), url('actions/runs/5'), url('actions/runs/5/job/50'),
+    ]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('未打开');
+    expect(container.querySelector('a')).toBeNull();
+  });
+
   it('explains missing jobs, missing runs and closed pull requests', async () => {
     await open([repo('a', { prs: [pull({ runs: [run({ jobs_error: 'network' })] })] })]);
     expect(screen.getByRole('alert')).toHaveTextContent('job 获取失败：无法连接 GitHub');
@@ -346,6 +365,18 @@ describe('settings', () => {
     expect(backend.updateSettings).toHaveBeenCalledWith({
       only_mine: false, notifications: { ...state.settings.notifications, ci_passed: false },
     });
+  });
+
+  it('helps to find out why notifications do not show', async () => {
+    await show(appState([repo('a')]));
+    await click('设置');
+    await click('发送测试通知');
+    expect(backend.sendTestNotification).toHaveBeenCalledOnce();
+    expect(await screen.findByRole('status')).toHaveTextContent('系统设置');
+    backend.sendTestNotification.mockRejectedValue({ code: 'system' });
+    await click('发送测试通知');
+    expect(await screen.findByRole('alert')).toHaveTextContent('系统未能完成');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
   it('removes repositories and the token', async () => {

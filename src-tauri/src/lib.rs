@@ -1,18 +1,40 @@
 mod commands;
 mod keychain;
+mod notice;
+mod tray;
 
 pub use keychain::Keychain;
 
 use pr_monitor_core::{App, ConfigStore, GitHubClient, SystemClock};
 use std::{error::Error, sync::Arc};
-use tauri::{Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
+use tray::Tray;
 
 const GITHUB_API: &str = "https://api.github.com";
+const MAIN_WINDOW: &str = "main";
 
 /// Starts the Tauri application and opens its configured main window.
 pub fn run() {
     tauri::Builder::default()
+        // Must come first, so that a second instance ends before doing anything.
+        .plugin(tauri_plugin_single_instance::init(|tauri, _, _| {
+            show_main_window(tauri);
+        }))
+        .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .setup(|tauri| start(tauri.handle()))
+        .on_window_event(|window, event| {
+            // Monitoring goes on in the menu bar.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.hide().is_ok() {
+                    api.prevent_close();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::set_token,
@@ -23,32 +45,64 @@ pub fn run() {
             commands::refresh,
             commands::open_pr_detail,
             commands::get_job_log,
+            commands::open_on_github,
+            commands::send_test_notification,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building desktop application")
+        .run(on_run_event);
 }
 
-fn start(tauri: &tauri::AppHandle) -> Result<(), Box<dyn Error>> {
+fn on_run_event(_tauri: &AppHandle, _event: RunEvent) {
+    // A click on the Dock icon while the window is hidden.
+    #[cfg(target_os = "macos")]
+    if let RunEvent::Reopen { .. } = _event {
+        show_main_window(_tauri);
+    }
+}
+
+fn show_main_window(tauri: &AppHandle) {
+    if let Some(window) = tauri.get_webview_window(MAIN_WINDOW) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn start(tauri: &AppHandle) -> Result<(), Box<dyn Error>> {
     let client = GitHubClient::new(&api_url(), "")?;
     let config = ConfigStore::open(tauri.path().app_data_dir()?.join("config.json"));
     let tokens = Keychain::new(&tauri.config().identifier);
-    let app = tauri::async_runtime::block_on(async {
-        // Desktop notifications are added in P1-07.
-        let (app, _) = App::start(
+    let (app, mut notifications) = tauri::async_runtime::block_on(async {
+        App::start(
             Arc::new(client),
             Arc::new(SystemClock),
             Arc::new(tokens),
             config,
-        );
-        app
+        )
     });
     let mut states = app.subscribe();
-    tauri.manage(app);
-    let tauri = tauri.clone();
-    tauri::async_runtime::spawn(async move {
-        while states.changed().await.is_ok() {
-            let state = Arc::clone(&states.borrow_and_update());
-            let _ = tauri.emit("state_changed", state);
+    let tray = Tray::new(tauri, &app.state())?;
+    tauri.manage(app.clone());
+
+    tauri::async_runtime::spawn({
+        let tauri = tauri.clone();
+        async move {
+            while states.changed().await.is_ok() {
+                let state = Arc::clone(&states.borrow_and_update());
+                let _ = tray.update(&state);
+                let _ = tauri.emit("state_changed", state);
+            }
+        }
+    });
+    tauri::async_runtime::spawn({
+        let tauri = tauri.clone();
+        async move {
+            while let Some(notification) = notifications.recv().await {
+                if app.wants(&notification) {
+                    let _ = notice::show(&tauri, notice::text(&notification));
+                }
+            }
         }
     });
     Ok(())

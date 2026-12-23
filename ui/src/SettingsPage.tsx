@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import * as api from './api';
 import { useAction } from './hooks';
 import { AddRepoForm, Notices } from './parts';
@@ -56,6 +57,7 @@ export function SettingsPage({ state, login, onClose }: { state: AppState; login
             {label}
           </label>
         ))}
+        <TestNotification />
       </section>
 
       <section aria-labelledby="token-title">
@@ -68,5 +70,27 @@ export function SettingsPage({ state, login, onClose }: { state: AppState; login
         <TokenHelp />
       </section>
     </main>
+  );
+}
+
+/** The system does not tell whether it shows notifications, so the user has to look. */
+function TestNotification() {
+  const [sent, setSent] = useState(false);
+  const { busy, error, run } = useAction();
+  return (
+    <>
+      <button
+        type="button" disabled={busy}
+        onClick={async () => setSent(await run(api.sendTestNotification))}
+      >
+        发送测试通知
+      </button>
+      {sent && (
+        <p className="help" role="status">
+          已发送。如果没有看到，请在系统设置的“通知”中允许 PR Monitor 发送通知，并检查是否开启了勿扰或专注模式。
+        </p>
+      )}
+      {error && <p className="field-error" role="alert">{error}</p>}
+    </>
   );
 }

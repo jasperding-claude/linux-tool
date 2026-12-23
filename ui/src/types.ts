@@ -108,6 +108,6 @@ export interface AppState {
 export interface JobLog { text: string; truncated: boolean }
 
 export type AppError =
-  | { code: 'invalid_repo' | 'duplicate_repo' | 'unknown_repo' | 'invalid_token' }
+  | { code: 'invalid_repo' | 'duplicate_repo' | 'unknown_repo' | 'invalid_token' | 'link_not_allowed' | 'system' }
   | { code: 'token_store'; reason: TokenStoreError }
   | { code: 'github'; reason: ErrorKind; retry_at: string | null };

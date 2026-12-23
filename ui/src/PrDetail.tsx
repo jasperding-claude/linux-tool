@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as api from './api';
 import { PrStatus } from './Dashboard';
-import { Disclosure, StatusBadge } from './parts';
+import { Disclosure, GitHubLink, StatusBadge } from './parts';
 import { describeError, elapsed, ERROR, formatDuration, plainLog, repoName } from './text';
 import type { Job, JobLog, PullRequest, RepoId, Run } from './types';
 
@@ -26,6 +26,7 @@ export function PrDetail({ repo, number, pr, now, onBack }: {
             <span>{pr.author}</span>
             {pr.head_ref && <span className="branch">{pr.head_ref}</span>}
             <span>{pr.head_sha.slice(0, 7)}</span>
+            <GitHubLink url={pr.html_url} label={` PR #${pr.number}`} />
           </p>
           {pr.error && <p className="notice warning" role="alert">{ERROR[pr.error]}，CI 数据可能已过期。</p>}
           {pr.loaded && pr.runs.length === 0 && <p className="empty">这个提交没有 GitHub Actions 运行记录。</p>}
@@ -55,6 +56,7 @@ function RunItem({ repo, run, now }: { repo: RepoId; run: Run; now: number }) {
         </>
       )}
     >
+      <p className="meta"><GitHubLink url={run.html_url} label={` workflow ${run.name ?? ''}`} /></p>
       {run.jobs_error && <p className="stale" role="alert">job 获取失败：{ERROR[run.jobs_error]}。</p>}
       {!run.jobs && !run.jobs_error && <p role="status">正在加载 job…</p>}
       {run.jobs?.length === 0 && <p>还没有 job。</p>}
@@ -87,6 +89,7 @@ function JobItem({ repo, job, now }: { repo: RepoId; job: Job; now: number }) {
           </li>
         ))}
       </ol>
+      <p className="meta"><GitHubLink url={job.html_url} label={` job ${job.name ?? ''}`} /></p>
       {job.completed_at
         ? <LogViewer repo={repo} jobId={job.id} />
         : <p className="meta">日志在 job 完成后可用。</p>}

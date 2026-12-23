@@ -64,6 +64,12 @@ pub enum AppError {
         /// What went wrong.
         reason: TokenStoreError,
     },
+    /// The link does not lead to github.com.
+    #[error("link is not allowed")]
+    LinkNotAllowed,
+    /// The system could not open the browser or show the notification.
+    #[error("system request failed")]
+    System,
     /// GitHub did not deliver.
     #[serde(rename = "github")]
     #[error("GitHub request failed")]
@@ -233,6 +239,14 @@ impl App {
             inner.save();
             self.monitor.send(Command::SetOnlyMine(settings.only_mine));
         });
+    }
+
+    /// Whether the user wants to see this notification.
+    pub fn wants(&self, notification: &Notification) -> bool {
+        self.lock()
+            .config
+            .notifications
+            .allows(notification.event.kind)
     }
 
     /// Refreshes everything now, unless rate limited.

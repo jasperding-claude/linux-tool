@@ -7,4 +7,4 @@ edition = "2021"
 version = "0.1.0"
 
 [workspace.dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["image-png", "tray-icon"] }

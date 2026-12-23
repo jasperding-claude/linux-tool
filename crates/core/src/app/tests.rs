@@ -269,6 +269,31 @@ async fn revision_grows_with_every_change_and_only_then() {
     assert!(app.state().revision > before);
 }
 
+#[tokio::test]
+async fn unwanted_notifications_are_recognized_at_once() {
+    use crate::{NotificationEvent, NotificationKind};
+    let setup = Setup::new();
+    let app = setup.start();
+    let started = Notification {
+        repo: RepoId::new("octo", "hello"),
+        event: NotificationEvent {
+            kind: NotificationKind::CiStarted,
+            number: 1,
+            title: String::new(),
+            author: String::new(),
+        },
+    };
+    assert!(app.wants(&started));
+    app.update_settings(Settings {
+        only_mine: false,
+        notifications: NotificationSettings {
+            ci_started: false,
+            ..NotificationSettings::default()
+        },
+    });
+    assert!(!app.wants(&started));
+}
+
 #[test]
 fn errors_have_the_shape_the_frontend_expects() {
     let json = |error: AppError| serde_json::to_value(error).unwrap();

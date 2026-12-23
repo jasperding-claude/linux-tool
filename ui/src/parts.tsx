@@ -68,3 +68,16 @@ export function AddRepoForm() {
     </form>
   );
 }
+
+export function GitHubLink({ url, label }: { url: string | null; label: string }) {
+  const { error, run } = useAction();
+  if (!url) return null;
+  return (
+    <>
+      <button type="button" className="link" aria-label={`在 GitHub 打开${label}`} onClick={() => void run(() => api.openOnGitHub(url))}>
+        在 GitHub 打开
+      </button>
+      {error && <span className="field-error" role="alert">{error}</span>}
+    </>
+  );
+}

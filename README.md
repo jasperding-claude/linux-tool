@@ -20,3 +20,7 @@ npm --prefix ui run tauri -- build --no-bundle
 ```
 
 开发版可用环境变量 `PR_MONITOR_API_URL` 指向本机的模拟 GitHub 服务（仅调试构建有效）。
+
+关闭窗口后软件会留在菜单栏继续监控，从菜单栏图标选择“退出 PR Monitor”才会结束。
+
+macOS 上用 `tauri dev` 启动时，系统通知显示在“终端”名下，需要允许“终端”发送通知。

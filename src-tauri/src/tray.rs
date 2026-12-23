@@ -1,0 +1,304 @@
+//! The menu bar icon and its menu.
+
+use crate::show_main_window;
+use pr_monitor_core::{App, AppState, AuthView, Status};
+use std::sync::Mutex;
+use tauri::{
+    image::Image,
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{TrayIcon, TrayIconBuilder},
+    AppHandle, Manager, Wry,
+};
+
+/// The icon to show. Each has its own shape, because macOS draws it in one colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Icon {
+    Idle,
+    Passed,
+    Running,
+    Attention,
+    Failed,
+}
+
+/// Everything that depends on the state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct View {
+    icon: Icon,
+    summary: String,
+}
+
+impl View {
+    fn new(state: &AppState) -> Self {
+        let attention = |summary: &str| Self {
+            icon: Icon::Attention,
+            summary: summary.into(),
+        };
+        let idle = |summary: &str| Self {
+            icon: Icon::Idle,
+            summary: summary.into(),
+        };
+        if state.starting {
+            return idle("正在启动");
+        }
+        match &state.monitor.auth {
+            AuthView::Missing => return attention("需要设置 GitHub Token"),
+            AuthView::Invalid => return attention("GitHub Token 无效或已过期"),
+            AuthView::Verifying { error: None } => return idle("正在验证 GitHub Token"),
+            AuthView::Verifying { error: Some(_) } => return idle("暂时无法连接 GitHub"),
+            AuthView::Valid { .. } => {}
+        }
+
+        let count = |wanted: &[Status]| {
+            state
+                .monitor
+                .repos
+                .iter()
+                .flat_map(|repo| &repo.prs)
+                .filter(|pr| pr.loaded && wanted.contains(&pr.status))
+                .count()
+        };
+        let mut summary = format!(
+            "进行中 {}，失败 {}",
+            count(&[Status::Running, Status::Queued]),
+            count(&[Status::Failed])
+        );
+        let attention = count(&[Status::NeedsAttention]);
+        if attention > 0 {
+            summary += &format!("，需要处理 {attention}");
+        }
+        if state.monitor.repos.iter().any(|repo| repo.error.is_some()) {
+            summary += "（数据可能已过期）";
+        }
+        Self {
+            icon: match state.monitor.overall {
+                Status::Failed => Icon::Failed,
+                Status::NeedsAttention => Icon::Attention,
+                Status::Running | Status::Queued => Icon::Running,
+                Status::Passed => Icon::Passed,
+                Status::NoChecks | Status::Cancelled | Status::Unknown => Icon::Idle,
+            },
+            summary,
+        }
+    }
+}
+
+impl Icon {
+    fn image(self) -> tauri::Result<Image<'static>> {
+        let (bytes, colour): (&[u8], [u8; 3]) = match self {
+            Self::Idle => (include_bytes!("../icons/tray/idle.png"), [139, 148, 158]),
+            Self::Passed => (include_bytes!("../icons/tray/passed.png"), [46, 160, 67]),
+            Self::Running => (include_bytes!("../icons/tray/running.png"), [47, 129, 247]),
+            Self::Attention => (
+                include_bytes!("../icons/tray/attention.png"),
+                [210, 153, 34],
+            ),
+            Self::Failed => (include_bytes!("../icons/tray/failed.png"), [229, 72, 77]),
+        };
+        let image = Image::from_bytes(bytes)?;
+        if cfg!(target_os = "macos") {
+            // The system picks the colour that suits the menu bar.
+            return Ok(image);
+        }
+        let mut rgba = image.rgba().to_vec();
+        for pixel in rgba.chunks_exact_mut(4) {
+            pixel[..3].copy_from_slice(&colour);
+        }
+        Ok(Image::new_owned(rgba, image.width(), image.height()))
+    }
+}
+
+/// The icon in the menu bar.
+pub struct Tray {
+    icon: TrayIcon<Wry>,
+    summary: MenuItem<Wry>,
+    shown: Mutex<View>,
+}
+
+impl Tray {
+    pub fn new(tauri: &AppHandle, state: &AppState) -> tauri::Result<Self> {
+        let view = View::new(state);
+        let summary = MenuItem::with_id(tauri, "summary", &view.summary, false, None::<&str>)?;
+        let menu = Menu::with_items(
+            tauri,
+            &[
+                &summary,
+                &PredefinedMenuItem::separator(tauri)?,
+                &MenuItem::with_id(tauri, "open", "打开主窗口", true, None::<&str>)?,
+                &MenuItem::with_id(tauri, "refresh", "立即刷新", true, None::<&str>)?,
+                &PredefinedMenuItem::separator(tauri)?,
+                &MenuItem::with_id(tauri, "quit", "退出 PR Monitor", true, None::<&str>)?,
+            ],
+        )?;
+        let icon = TrayIconBuilder::with_id("main")
+            .icon_templated(view.icon.image()?)
+            .tooltip(tooltip(&view))
+            .menu(&menu)
+            .on_menu_event(|tauri, event| match event.id().as_ref() {
+                "open" => show_main_window(tauri),
+                "refresh" => tauri.state::<App>().refresh(),
+                "quit" => tauri.exit(0),
+                _ => {}
+            })
+            .build(tauri)?;
+        Ok(Self {
+            icon,
+            summary,
+            shown: Mutex::new(view),
+        })
+    }
+
+    /// Shows the new state, if it looks any different.
+    pub fn update(&self, state: &AppState) -> tauri::Result<()> {
+        let view = View::new(state);
+        let mut shown = self
+            .shown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *shown == view {
+            return Ok(());
+        }
+        if shown.icon != view.icon {
+            self.icon.set_icon_templated(Some(view.icon.image()?))?;
+        }
+        self.summary.set_text(&view.summary)?;
+        self.icon.set_tooltip(Some(tooltip(&view)))?;
+        *shown = view;
+        Ok(())
+    }
+}
+
+fn tooltip(view: &View) -> String {
+    format!("PR Monitor：{}", view.summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pr_monitor_core::{
+        overall_status, ErrorKind, NotificationSettings, PrView, RepoId, RepoView, Settings,
+        Snapshot,
+    };
+
+    fn state(auth: AuthView, statuses: &[Status]) -> AppState {
+        let prs = statuses
+            .iter()
+            .map(|status| PrView {
+                number: 1,
+                title: String::new(),
+                author: String::new(),
+                draft: false,
+                html_url: None,
+                head_ref: None,
+                head_sha: String::new(),
+                created_at: None,
+                updated_at: None,
+                status: *status,
+                loaded: true,
+                error: None,
+                runs: Vec::new(),
+            })
+            .collect();
+        AppState {
+            revision: 1,
+            starting: false,
+            monitor: Snapshot {
+                revision: 1,
+                auth,
+                only_mine: false,
+                overall: overall_status(statuses),
+                rate_limited_until: None,
+                repos: vec![RepoView {
+                    repo: RepoId::new("octo", "hello"),
+                    loaded: true,
+                    error: None,
+                    prs,
+                }],
+            },
+            settings: Settings {
+                only_mine: false,
+                notifications: NotificationSettings::default(),
+            },
+            config_problem: None,
+            settings_unsaved: false,
+            token_problem: None,
+        }
+    }
+
+    fn valid(statuses: &[Status]) -> AppState {
+        state(
+            AuthView::Valid {
+                login: "alice".into(),
+            },
+            statuses,
+        )
+    }
+
+    #[test]
+    fn icon_follows_the_overall_status() {
+        for (status, icon) in [
+            (Status::Failed, Icon::Failed),
+            (Status::NeedsAttention, Icon::Attention),
+            (Status::Running, Icon::Running),
+            (Status::Queued, Icon::Running),
+            (Status::Passed, Icon::Passed),
+            (Status::NoChecks, Icon::Idle),
+            (Status::Cancelled, Icon::Idle),
+            (Status::Unknown, Icon::Idle),
+        ] {
+            assert_eq!(View::new(&valid(&[status])).icon, icon, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn summary_counts_pull_requests() {
+        use Status::*;
+        assert_eq!(View::new(&valid(&[])).summary, "进行中 0，失败 0");
+        let mut state = valid(&[Failed, Running, Queued, Passed, NeedsAttention, Failed]);
+        assert_eq!(View::new(&state).summary, "进行中 2，失败 2，需要处理 1");
+        state.monitor.repos[0].prs[0].loaded = false;
+        state.monitor.repos[0].error = Some(ErrorKind::Network);
+        assert_eq!(
+            View::new(&state).summary,
+            "进行中 2，失败 1，需要处理 1（数据可能已过期）"
+        );
+    }
+
+    #[test]
+    fn token_trouble_comes_first() {
+        let view = |auth| View::new(&state(auth, &[Status::Passed]));
+        let missing = view(AuthView::Missing);
+        assert_eq!(missing.icon, Icon::Attention);
+        assert_eq!(missing.summary, "需要设置 GitHub Token");
+        assert_eq!(view(AuthView::Invalid).icon, Icon::Attention);
+        assert_eq!(
+            view(AuthView::Verifying { error: None }).summary,
+            "正在验证 GitHub Token"
+        );
+        assert_eq!(
+            view(AuthView::Verifying {
+                error: Some(ErrorKind::Network)
+            })
+            .summary,
+            "暂时无法连接 GitHub"
+        );
+        let mut starting = state(AuthView::Missing, &[]);
+        starting.starting = true;
+        assert_eq!(View::new(&starting).icon, Icon::Idle, "no false alarm");
+    }
+
+    #[test]
+    fn every_icon_loads() {
+        for icon in [
+            Icon::Idle,
+            Icon::Passed,
+            Icon::Running,
+            Icon::Attention,
+            Icon::Failed,
+        ] {
+            let image = icon.image().unwrap();
+            assert_eq!((image.width(), image.height()), (44, 44));
+            assert!(image.rgba().chunks_exact(4).any(|pixel| pixel[3] == 0));
+            assert!(image.rgba().chunks_exact(4).any(|pixel| pixel[3] == 255));
+        }
+    }
+}

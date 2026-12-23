@@ -12,6 +12,8 @@ export const refresh = () => invoke<void>('refresh');
 export const openPrDetail = (repo: RepoId, number: number) => invoke<void>('open_pr_detail', { repo, number });
 export const closePrDetail = () => invoke<void>('open_pr_detail', {});
 export const getJobLog = (repo: RepoId, jobId: number) => invoke<JobLog>('get_job_log', { repo, jobId });
+export const openOnGitHub = (url: string) => invoke<void>('open_on_github', { url });
+export const sendTestNotification = () => invoke<void>('send_test_notification');
 
 /** Calls `listener` with every new state. Resolves to a function that stops it. */
 export const onStateChanged = (listener: (state: AppState) => void) =>

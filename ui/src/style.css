@@ -25,6 +25,9 @@ button.primary { background: #0969da; border-color: #0969da; color: #fff; }
 input:not([type=checkbox]) { flex: 1; min-width: 0; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+button.link { padding: 0; border: 0; background: none; color: var(--accent); }
+button.link:hover { text-decoration: underline; }
+
 .center { margin: 30vh 1rem; text-align: center; }
 .hidden-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .name { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: start; }
@@ -75,6 +78,8 @@ nav .check { margin-top: .75rem; padding: .75rem .75rem 0; border-top: 1px solid
 .disclosure .summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; width: 100%; border: 0; background: none; }
 .disclosure .arrow { width: 1em; color: var(--muted); }
 .disclosure .content { padding: 0 .75rem .6rem 1.75rem; }
+.disclosure .content > p { margin: .25rem 0; }
+.disclosure .content > p:empty { display: none; }
 .disclosure .content[hidden] { display: none; }
 .steps li { display: flex; align-items: baseline; gap: .5rem; padding: .1rem 0; }
 .steps .status { flex: 0 0 5.5rem; font-weight: 400; }

@@ -51,6 +51,10 @@ export function describeError(error: unknown): string {
       return '该仓库已不在监控列表中';
     case 'invalid_token':
       return 'Token 为空或包含无效字符';
+    case 'link_not_allowed':
+      return '该链接不是 github.com 页面，未打开';
+    case 'system':
+      return '系统未能完成操作';
     case 'token_store':
       return TOKEN_STORE[(known as { reason: TokenStoreError }).reason];
     case 'github': {

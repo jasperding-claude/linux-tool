@@ -1,8 +1,10 @@
 //! Commands for the user interface. No command returns the token.
 
-use pr_monitor_core::{App, AppError, AppState, JobLog, RepoId, Settings};
+use crate::notice;
+use pr_monitor_core::{github_link, App, AppError, AppState, JobLog, RepoId, Settings};
 use std::sync::Arc;
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 pub fn get_state(app: State<'_, App>) -> Arc<AppState> {
@@ -52,4 +54,19 @@ pub async fn get_job_log(
     job_id: u64,
 ) -> Result<JobLog, AppError> {
     app.job_log(repo, job_id).await
+}
+
+/// Opens a page on github.com in the default browser, and nothing else.
+#[tauri::command]
+pub fn open_on_github(tauri: AppHandle, url: String) -> Result<(), AppError> {
+    let url = github_link(&url).ok_or(AppError::LinkNotAllowed)?;
+    tauri
+        .opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| AppError::System)
+}
+
+#[tauri::command]
+pub fn send_test_notification(tauri: AppHandle) -> Result<(), AppError> {
+    notice::show(&tauri, notice::test_text()).map_err(|_| AppError::System)
 }
