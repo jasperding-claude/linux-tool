@@ -21,7 +21,9 @@ GitHub PR 与 CI 机器监控桌面软件：Mac 菜单栏应用 + Linux CI 机�
 | `crates/core` | 业务逻辑：GitHub 客户端、模型、轮询、通知判定。**不得依赖 Tauri** |
 | `src-tauri` | 桌面外壳：命令、托盘、通知、钥匙串。只做薄封装 |
 | `ui` | React + TypeScript 前端 |
-| `crates/protocol`、`crates/agent` | 第二阶段再创建 |
+| `crates/protocol` | agent 与桌面端共用的消息格式（P2-01 创建） |
+| `crates/agent` | CI 机器上的采样服务（P2-02 创建） |
+| `packaging/agent` | agent 的 systemd 单元与安装脚本（P2-05 创建） |
 
 ## 必须通过的检查
 ```bash

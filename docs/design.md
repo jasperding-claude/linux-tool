@@ -3,7 +3,7 @@
 ## 目标
 在 Mac 上看到所关注仓库的 PR 及其 CI 执行过程，并远程看到自托管 runner 机器的状态与资源占用，最终将两者关联：某个 PR 的 job 正在哪台机器上跑、占了多少资源。
 
-## 当前假设（待用户确认）
+## 当前假设（已告知用户，未收到异议）
 1. CI 机器为 Linux，1 至数台，runner 直接安装在机器上，不是 K8s。
 2. Mac 能 SSH 到 CI 机器。
 3. 使用 github.com。
@@ -18,9 +18,9 @@ Mac 桌面应用 (Tauri 2)
  ├─ src-tauri     托盘、系统通知、钥匙串、SSH 子进程
  └─ crates/core   GitHub 客户端、轮询、状态汇总、通知判定
        │ HTTPS → GitHub REST API
-       │ SSH 本地端口转发
+       │ 系统 ssh 子进程，标准输入输出传输 JSON
        ▼
-CI 机器: crates/agent (systemd 服务，只监听 127.0.0.1)
+CI 机器: crates/agent (systemd 服务，只监听本机 Unix socket)
  ├─ 整机 CPU / 内存 / 磁盘 / 网络 / 负载
  ├─ runner 状态及 job 进程树占用
  └─ 24 小时环形历史
@@ -32,7 +32,7 @@ CI 机器: crates/agent (systemd 服务，只监听 127.0.0.1)
 | 轮询而非 webhook | Mac 通常没有公网地址 |
 | 条件请求（ETag） | 已认证请求返回 304 时不消耗主速率限额 |
 | 第一阶段以 Actions API 为主 | 官方文档对细粒度 Token 能否访问 Checks API 说法不一，不能作为硬依赖 |
-| 调用系统 `ssh` 做转发 | 复用用户的 `~/.ssh/config`、密钥和跳板机 |
+| 调用系统 `ssh` 运行 `agent connect` | 复用用户的 `~/.ssh/config`、密钥和跳板机；两端都不开网络端口，也不需要额外的 token |
 | agent 保存历史 | Mac 休眠或离线时数据不中断 |
 | 核心逻辑独立于 Tauri | 可在 Linux 上完整测试 |
 
@@ -40,13 +40,8 @@ CI 机器: crates/agent (systemd 服务，只监听 127.0.0.1)
 ### 第一阶段：PR 监控
 见 [tasks/phase-1.md](tasks/phase-1.md)。
 
-### 第二阶段：远程机器监控（概要，开工前另出详细规格）
-- agent 每 2 秒采样，历史按 10 秒聚合，保留 24 小时。
-- 接口草案：`GET /v1/health`、`/v1/snapshot`、`/v1/history?from=&to=`、`/v1/stream`（SSE）。
-- 从 runner 安装目录的 `.runner` 读取名称；通过 `Runner.Listener`、`Runner.Worker` 进程判断离线、空闲、执行中。
-- job 占用为 `Runner.Worker` 及其所有子孙进程之和。
-- 即使只监听本机也要求随机 token，避免机器上其他用户读取。
-- 桌面端管理 SSH 子进程：断线退避重连、退出时清理，不关闭主机密钥校验。
+### 第二阶段：远程机器监控
+见 [tasks/phase-2.md](tasks/phase-2.md)。
 
 ### 第三阶段：关联与历史
 - 以 GitHub job 的 `runner_name` 关联 agent 的 runner 名称；重名时结合仓库/组织地址区分，仍有歧义则显示「无法确定」。
