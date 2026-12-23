@@ -545,7 +545,7 @@ async fn network_and_log_target_errors_are_safe_and_log_errors_are_classified() 
         .logs("o", "r", 6)
         .await
         .unwrap_err();
-    assert!(matches!(second_error, GitHubError::RateLimited { .. }));
+    assert_eq!(second_error, GitHubError::Server(403));
 }
 
 #[tokio::test]

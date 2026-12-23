@@ -466,7 +466,9 @@ impl GitHubClient {
             .await
             .map_err(|_| GitHubError::Network)?;
         if !target_response.status().is_success() {
-            return Err(self.classify(target_response).await);
+            // The target is a storage host, so its status says nothing about
+            // the GitHub token or rate limit.
+            return Err(GitHubError::Server(target_response.status().as_u16()));
         }
         logs::read_log(target_response).await
     }

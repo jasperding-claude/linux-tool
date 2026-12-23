@@ -1,0 +1,661 @@
+//! The monitoring engine: decides what to fetch, when, and what to report.
+//!
+//! The engine performs no IO and never reads the clock. A driver feeds it
+//! commands, responses and time, and carries out the returned [`Effect`]s.
+
+mod repo;
+mod snapshot;
+mod types;
+
+pub use snapshot::*;
+pub use types::*;
+
+use crate::{overall_status, GitHubError, RateLimitInfo};
+use chrono::{DateTime, Duration, Utc};
+use repo::{Filter, JobsWanted, RepoState, Scope};
+use std::collections::{BTreeMap, VecDeque};
+
+/// Requests that may be in flight at once.
+pub const MAX_IN_FLIGHT: usize = 4;
+
+const MIN_RATE_LIMIT_PAUSE: Duration = Duration::seconds(10);
+const FIRST_USER_RETRY: Duration = Duration::seconds(10);
+const MAX_USER_RETRY: Duration = Duration::minutes(5);
+
+enum Auth {
+    Missing,
+    Verifying {
+        /// When to ask GitHub, or `None` while the request is under way.
+        due: Option<DateTime<Utc>>,
+        backoff: Duration,
+        error: Option<ErrorKind>,
+    },
+    Valid {
+        login: String,
+    },
+    Invalid,
+}
+
+/// Why a request was made, so that its result reaches the right place.
+enum Purpose {
+    User,
+    Pulls {
+        repo: RepoId,
+    },
+    Runs {
+        repo: RepoId,
+        number: u64,
+        sha: String,
+    },
+    Jobs {
+        repo: RepoId,
+        number: u64,
+        wanted: JobsWanted,
+    },
+    Log {
+        repo: RepoId,
+        job_id: u64,
+        ticket: u64,
+    },
+}
+
+impl Purpose {
+    fn repo(&self) -> Option<&RepoId> {
+        match self {
+            Self::User => None,
+            Self::Pulls { repo }
+            | Self::Runs { repo, .. }
+            | Self::Jobs { repo, .. }
+            | Self::Log { repo, .. } => Some(repo),
+        }
+    }
+
+    fn request(&self) -> Request {
+        match self {
+            Self::User => Request::User,
+            Self::Pulls { repo } => Request::Pulls { repo: repo.clone() },
+            Self::Runs { repo, sha, .. } => Request::Runs {
+                repo: repo.clone(),
+                sha: sha.clone(),
+            },
+            Self::Jobs { repo, wanted, .. } => Request::Jobs {
+                repo: repo.clone(),
+                run_id: wanted.run_id,
+            },
+            Self::Log { repo, job_id, .. } => Request::Log {
+                repo: repo.clone(),
+                job_id: *job_id,
+            },
+        }
+    }
+}
+
+/// Watches repositories on behalf of one user.
+pub struct Engine {
+    auth: Auth,
+    only_mine: bool,
+    repos: Vec<RepoState>,
+    detail: Option<(RepoId, u64)>,
+    paused_until: Option<DateTime<Utc>>,
+    quota: Option<RateLimitInfo>,
+    last_id: u64,
+    queue: VecDeque<(RequestId, Purpose)>,
+    in_flight: BTreeMap<RequestId, Purpose>,
+    snapshot: Snapshot,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Engine {
+    /// Creates an engine without a token or repositories.
+    pub fn new() -> Self {
+        Self {
+            auth: Auth::Missing,
+            only_mine: false,
+            repos: Vec::new(),
+            detail: None,
+            paused_until: None,
+            quota: None,
+            last_id: 0,
+            queue: VecDeque::new(),
+            in_flight: BTreeMap::new(),
+            snapshot: Snapshot {
+                revision: 0,
+                auth: AuthView::Missing,
+                only_mine: false,
+                overall: crate::Status::NoChecks,
+                rate_limited_until: None,
+                repos: Vec::new(),
+            },
+        }
+    }
+
+    /// The most recently published state.
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    /// Applies a command.
+    pub fn handle_command(&mut self, now: DateTime<Utc>, command: Command) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        match command {
+            Command::SetToken(token) => {
+                self.start_over(now, &mut effects);
+                self.auth = Auth::Verifying {
+                    due: Some(now),
+                    backoff: FIRST_USER_RETRY,
+                    error: None,
+                };
+                effects.push(Effect::UseToken(Some(token)));
+            }
+            Command::ClearToken => {
+                self.start_over(now, &mut effects);
+                self.auth = Auth::Missing;
+                effects.push(Effect::UseToken(None));
+            }
+            Command::AddRepo(id) => {
+                if !self.repos.iter().any(|repo| repo.id == id) {
+                    self.repos.push(RepoState::new(id, now));
+                }
+            }
+            Command::RemoveRepo(id) => {
+                self.repos.retain(|repo| repo.id != id);
+                if self.detail.as_ref().is_some_and(|(repo, _)| *repo == id) {
+                    self.detail = None;
+                }
+                self.drop_requests(&mut effects, GitHubError::Cancelled, |purpose| {
+                    purpose.repo() == Some(&id)
+                });
+            }
+            Command::SetOnlyMine(only_mine) => {
+                if self.only_mine != only_mine {
+                    self.only_mine = only_mine;
+                    self.refresh_all(now);
+                }
+            }
+            Command::Refresh => self.refresh_all(now),
+            Command::OpenDetail { repo, number } => {
+                self.detail = Some((repo.clone(), number));
+                self.enqueue_jobs(&repo, number);
+            }
+            Command::CloseDetail => self.detail = None,
+            Command::FetchLog {
+                repo,
+                job_id,
+                ticket,
+            } => self.fetch_log(now, repo, job_id, ticket, &mut effects),
+        }
+        self.advance(now, &mut effects);
+        effects
+    }
+
+    /// Applies the result of a request. Unknown IDs are ignored.
+    ///
+    /// `quota` is the rate limit reported along with the result.
+    pub fn handle_response(
+        &mut self,
+        now: DateTime<Utc>,
+        id: RequestId,
+        result: Result<Response, GitHubError>,
+        quota: Option<RateLimitInfo>,
+    ) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        if let Some(purpose) = self.in_flight.remove(&id) {
+            if quota.is_some() {
+                self.quota = quota;
+            }
+            self.apply(now, id, purpose, result, &mut effects);
+        }
+        self.advance(now, &mut effects);
+        effects
+    }
+
+    /// Starts whatever is due.
+    pub fn tick(&mut self, now: DateTime<Utc>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        self.advance(now, &mut effects);
+        effects
+    }
+
+    /// When [`Engine::tick`] next has something to do, apart from responses.
+    pub fn next_wakeup(&self) -> Option<DateTime<Utc>> {
+        let due = match &self.auth {
+            Auth::Missing | Auth::Invalid => None,
+            Auth::Verifying { due, .. } => *due,
+            Auth::Valid { .. } => self.repos.iter().filter_map(RepoState::next_due).min(),
+        };
+        match (due, self.paused_until) {
+            (Some(due), Some(paused)) => Some(due.max(paused)),
+            (due, paused) => due.or(paused),
+        }
+    }
+
+    /// Forgets everything that was learned with the previous token.
+    fn start_over(&mut self, now: DateTime<Utc>, effects: &mut Vec<Effect>) {
+        self.drop_requests(effects, GitHubError::Cancelled, |_| true);
+        for repo in &mut self.repos {
+            *repo = RepoState::new(repo.id.clone(), now);
+        }
+        self.paused_until = None;
+        self.quota = None;
+    }
+
+    fn refresh_all(&mut self, now: DateTime<Utc>) {
+        if let Auth::Verifying { due: Some(due), .. } = &mut self.auth {
+            *due = now;
+        }
+        for repo in &mut self.repos {
+            repo.request_refresh(now);
+        }
+    }
+
+    fn fetch_log(
+        &mut self,
+        now: DateTime<Utc>,
+        repo: RepoId,
+        job_id: u64,
+        ticket: u64,
+        effects: &mut Vec<Effect>,
+    ) {
+        let error = if !matches!(self.auth, Auth::Valid { .. }) {
+            GitHubError::Unauthorized
+        } else if let Some(retry_at) = self.paused_until.filter(|until| *until > now) {
+            GitHubError::RateLimited { retry_at }
+        } else {
+            let id = self.new_id();
+            // The user is waiting for this one.
+            self.queue.push_front((
+                id,
+                Purpose::Log {
+                    repo,
+                    job_id,
+                    ticket,
+                },
+            ));
+            return;
+        };
+        effects.push(Effect::DeliverLog {
+            ticket,
+            result: Err(error),
+        });
+    }
+
+    fn apply(
+        &mut self,
+        now: DateTime<Utc>,
+        id: RequestId,
+        purpose: Purpose,
+        result: Result<Response, GitHubError>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let log_ticket = match &purpose {
+            Purpose::Log { ticket, .. } => Some(*ticket),
+            _ => None,
+        };
+        match &result {
+            Err(GitHubError::RateLimited { retry_at }) => {
+                let retry_at = (*retry_at).max(now + MIN_RATE_LIMIT_PAUSE);
+                let until = self.paused_until.map_or(retry_at, |at| at.max(retry_at));
+                if let Some(ticket) = log_ticket {
+                    effects.push(Effect::DeliverLog {
+                        ticket,
+                        result: Err(GitHubError::RateLimited { retry_at: until }),
+                    });
+                }
+                self.pause(until, effects);
+                return;
+            }
+            Err(GitHubError::Unauthorized) if log_ticket.is_none() => {
+                self.drop_requests(effects, GitHubError::Unauthorized, |_| true);
+                for repo in &mut self.repos {
+                    repo.interrupt(now, ErrorKind::Unauthorized);
+                }
+                self.auth = Auth::Invalid;
+                return;
+            }
+            _ => {}
+        }
+
+        match purpose {
+            Purpose::User => self.apply_user(now, result),
+            Purpose::Pulls { repo } => {
+                let result = expect(result, |response| match response {
+                    Response::Pulls(pulls) => Some(pulls),
+                    _ => None,
+                });
+                let Some(state) = self.repo_mut(&repo) else {
+                    return;
+                };
+                match result {
+                    Ok(pulls) => {
+                        state.set_pulls(pulls);
+                        self.enqueue_runs(&repo, Scope::Full);
+                    }
+                    Err(error) => state.note_error(error),
+                }
+                self.arrived(&repo, id);
+            }
+            Purpose::Runs { repo, number, sha } => {
+                let result = expect(result, |response| match response {
+                    Response::Runs(runs) => Some(runs),
+                    _ => None,
+                });
+                let Some(state) = self.repo_mut(&repo) else {
+                    return;
+                };
+                match result {
+                    Ok(runs) => {
+                        state.set_runs(number, &sha, &runs);
+                        self.enqueue_jobs(&repo, number);
+                    }
+                    Err(error) => {
+                        state.set_runs_error(number, &error);
+                        state.note_error(error);
+                    }
+                }
+                self.arrived(&repo, id);
+            }
+            Purpose::Jobs {
+                repo,
+                number,
+                wanted,
+            } => {
+                let result = expect(result, |response| match response {
+                    Response::Jobs(jobs) => Some(jobs),
+                    _ => None,
+                });
+                if let Some(state) = self.repo_mut(&repo) {
+                    match result {
+                        Ok(jobs) => state.set_jobs(number, &wanted, Ok(jobs)),
+                        Err(error) => {
+                            state.set_jobs(number, &wanted, Err(&error));
+                            // A run can be deleted between the two requests.
+                            if error != GitHubError::NotFound {
+                                state.note_error(error);
+                            }
+                        }
+                    }
+                }
+                self.arrived(&repo, id);
+            }
+            Purpose::Log { ticket, .. } => {
+                let result = expect(result, |response| match response {
+                    Response::Log(log) => Some(log),
+                    _ => None,
+                });
+                effects.push(Effect::DeliverLog { ticket, result });
+            }
+        }
+    }
+
+    fn apply_user(&mut self, now: DateTime<Utc>, result: Result<Response, GitHubError>) {
+        let result = expect(result, |response| match response {
+            Response::User(user) => Some(user),
+            _ => None,
+        });
+        let Auth::Verifying { backoff, .. } = &self.auth else {
+            return;
+        };
+        let backoff = *backoff;
+        self.auth = match result {
+            Ok(user) => Auth::Valid { login: user.login },
+            Err(error) => Auth::Verifying {
+                due: Some(now + backoff),
+                backoff: (backoff * 2).min(MAX_USER_RETRY),
+                error: Some((&error).into()),
+            },
+        };
+    }
+
+    /// Stops all polling until the rate limit is lifted.
+    fn pause(&mut self, until: DateTime<Utc>, effects: &mut Vec<Effect>) {
+        self.paused_until = Some(until);
+        self.drop_requests(
+            effects,
+            GitHubError::RateLimited { retry_at: until },
+            |_| true,
+        );
+        for repo in &mut self.repos {
+            repo.interrupt(until, ErrorKind::RateLimited);
+        }
+        if let Auth::Verifying { due, error, .. } = &mut self.auth {
+            *due = Some(until);
+            *error = Some(ErrorKind::RateLimited);
+        }
+    }
+
+    /// Drops matching requests, whether queued or in flight. Logs get `error`.
+    fn drop_requests(
+        &mut self,
+        effects: &mut Vec<Effect>,
+        error: GitHubError,
+        matches: impl Fn(&Purpose) -> bool,
+    ) {
+        let mut dropped = Vec::new();
+        let ids: Vec<_> = self
+            .in_flight
+            .iter()
+            .filter(|(_, purpose)| matches(purpose))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            effects.push(Effect::Cancel(id));
+            dropped.extend(self.in_flight.remove(&id));
+        }
+        for (id, purpose) in std::mem::take(&mut self.queue) {
+            if matches(&purpose) {
+                dropped.push(purpose);
+            } else {
+                self.queue.push_back((id, purpose));
+            }
+        }
+        for purpose in dropped {
+            if let Purpose::Log { ticket, .. } = purpose {
+                effects.push(Effect::DeliverLog {
+                    ticket,
+                    result: Err(error.clone()),
+                });
+            }
+        }
+    }
+
+    fn repo_mut(&mut self, id: &RepoId) -> Option<&mut RepoState> {
+        self.repos.iter_mut().find(|repo| repo.id == *id)
+    }
+
+    fn arrived(&mut self, repo: &RepoId, id: RequestId) {
+        if let Some(state) = self.repo_mut(repo) {
+            state.arrived(id);
+        }
+    }
+
+    fn new_id(&mut self) -> RequestId {
+        self.last_id += 1;
+        RequestId(self.last_id)
+    }
+
+    /// Queues a request that the repository's refresh has to wait for.
+    fn enqueue(&mut self, repo: &RepoId, purpose: Purpose) {
+        let id = self.new_id();
+        if let Some(state) = self.repo_mut(repo) {
+            state.wait_for(id);
+            self.queue.push_back((id, purpose));
+        }
+    }
+
+    fn enqueue_runs(&mut self, repo: &RepoId, scope: Scope) {
+        let login = self.login();
+        let filter = Filter {
+            only_mine: self.only_mine,
+            login: &login,
+        };
+        let Some(state) = self.repos.iter().find(|state| state.id == *repo) else {
+            return;
+        };
+        for (number, sha) in state.runs_wanted(scope, &filter) {
+            let repo = repo.clone();
+            self.enqueue(&repo.clone(), Purpose::Runs { repo, number, sha });
+        }
+    }
+
+    fn enqueue_jobs(&mut self, repo: &RepoId, number: u64) {
+        let detail_open = self
+            .detail
+            .as_ref()
+            .is_some_and(|(id, open)| id == repo && *open == number);
+        let Some(state) = self.repos.iter().find(|state| state.id == *repo) else {
+            return;
+        };
+        for wanted in state.jobs_wanted(number, detail_open) {
+            let same = |purpose: &Purpose| {
+                matches!(purpose, Purpose::Jobs { repo: other, wanted: pending, .. }
+                    if other == repo
+                        && pending.run_id == wanted.run_id
+                        && pending.attempt == wanted.attempt
+                        && pending.is_final == wanted.is_final)
+            };
+            let pending = self.queue.iter().any(|(_, purpose)| same(purpose))
+                || self.in_flight.values().any(same);
+            if !pending {
+                let repo = repo.clone();
+                self.enqueue(
+                    &repo.clone(),
+                    Purpose::Jobs {
+                        repo,
+                        number,
+                        wanted,
+                    },
+                );
+            }
+        }
+    }
+
+    fn login(&self) -> String {
+        match &self.auth {
+            Auth::Valid { login } => login.clone(),
+            _ => String::new(),
+        }
+    }
+
+    fn low_quota(&self, now: DateTime<Utc>) -> bool {
+        self.quota.as_ref().is_some_and(|quota| {
+            quota.reset.is_none_or(|reset| reset > now)
+                && matches!((quota.limit, quota.remaining), (Some(limit), Some(remaining))
+                    if remaining.saturating_mul(10) < limit)
+        })
+    }
+
+    /// Finishes and starts refreshes, sends requests and publishes changes.
+    fn advance(&mut self, now: DateTime<Utc>, effects: &mut Vec<Effect>) {
+        if self.paused_until.is_some_and(|until| until <= now) {
+            self.paused_until = None;
+        }
+        if self.paused_until.is_none() {
+            self.start_due(now);
+        }
+        self.finish_rounds(now, effects);
+        while self.in_flight.len() < MAX_IN_FLIGHT {
+            let Some((id, purpose)) = self.queue.pop_front() else {
+                break;
+            };
+            effects.push(Effect::Send(id, purpose.request()));
+            self.in_flight.insert(id, purpose);
+        }
+        self.publish(effects);
+    }
+
+    fn start_due(&mut self, now: DateTime<Utc>) {
+        if let Auth::Verifying { due, .. } = &mut self.auth {
+            if due.is_some_and(|at| at <= now || at - now > MAX_USER_RETRY) {
+                *due = None;
+                let id = self.new_id();
+                self.queue.push_back((id, Purpose::User));
+            }
+        }
+        if !matches!(self.auth, Auth::Valid { .. }) {
+            return;
+        }
+        for index in 0..self.repos.len() {
+            let Some(scope) = self.repos[index].start_if_due(now) else {
+                continue;
+            };
+            let repo = self.repos[index].id.clone();
+            match scope {
+                Scope::Full => self.enqueue(&repo.clone(), Purpose::Pulls { repo }),
+                Scope::Active => self.enqueue_runs(&repo, scope),
+            }
+        }
+    }
+
+    fn finish_rounds(&mut self, now: DateTime<Utc>, effects: &mut Vec<Effect>) {
+        let login = self.login();
+        let filter = Filter {
+            only_mine: self.only_mine,
+            login: &login,
+        };
+        let low_quota = self.low_quota(now);
+        for repo in &mut self.repos {
+            if repo.round_is_done() {
+                let events = repo.finish_round(now, &filter, low_quota);
+                effects.extend(events.into_iter().map(|event| {
+                    Effect::Notify(Notification {
+                        repo: repo.id.clone(),
+                        event,
+                    })
+                }));
+            }
+        }
+    }
+
+    fn publish(&mut self, effects: &mut Vec<Effect>) {
+        let login = self.login();
+        let filter = Filter {
+            only_mine: self.only_mine,
+            login: &login,
+        };
+        let repos: Vec<_> = self.repos.iter().map(|repo| repo.view(&filter)).collect();
+        let statuses: Vec<_> = repos
+            .iter()
+            .flat_map(|repo| &repo.prs)
+            .filter(|pr| pr.loaded)
+            .map(|pr| pr.status)
+            .collect();
+        let next = Snapshot {
+            revision: self.snapshot.revision,
+            auth: match &self.auth {
+                Auth::Missing => AuthView::Missing,
+                Auth::Verifying { error, .. } => AuthView::Verifying { error: *error },
+                Auth::Valid { login } => AuthView::Valid {
+                    login: login.clone(),
+                },
+                Auth::Invalid => AuthView::Invalid,
+            },
+            only_mine: self.only_mine,
+            overall: overall_status(&statuses),
+            rate_limited_until: self.paused_until,
+            repos,
+        };
+        if next != self.snapshot {
+            self.snapshot = Snapshot {
+                revision: self.snapshot.revision + 1,
+                ..next
+            };
+            effects.push(Effect::Publish(self.snapshot.clone()));
+        }
+    }
+}
+
+/// Unwraps the expected kind of response.
+fn expect<T>(
+    result: Result<Response, GitHubError>,
+    pick: impl FnOnce(Response) -> Option<T>,
+) -> Result<T, GitHubError> {
+    pick(result?).ok_or(GitHubError::Decode)
+}
+
+#[cfg(test)]
+mod tests;

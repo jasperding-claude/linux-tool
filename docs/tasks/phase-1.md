@@ -29,7 +29,7 @@
 - 日志接口返回 302，跳转目标请求**不得携带 Authorization**。日志最多保留末尾 1 MiB，并标明已截断。
 - PR 列表的响应是顶层数组；run、job 列表分别在 `workflow_runs`、`jobs` 字段中。结构不符时返回 `Decode`，不得当作空列表。
 - 除日志外，301/302/307/308 仅在目标与 base URL 同源时跟随，最多 3 次（仓库改名会返回 301）；跨源则报错。
-- 日志跳转目标无论是否同源都不携带 Authorization；目标须为 `https`（base URL 为 `http` 的测试环境除外）；两次响应的错误状态都按同一规则分类。
+- 日志跳转目标无论是否同源都不携带 Authorization；目标须为 `https`（base URL 为 `http` 的测试环境除外）。第一次响应的错误按统一规则分类；跳转目标不是 GitHub API，其错误状态一律为 `Server`，不得影响限流或认证状态。
 - owner/repo 为空、`.`、`..` 或含 GitHub 不允许的字符时，在发出请求前拒绝。
 - 模型字段：run 包含 `name`、`workflow_id`、`run_number`、`run_attempt`、`event`、`status`、`conclusion`、`head_sha`、`html_url`、`created_at`、`run_started_at`、`updated_at`（API 没有 run 的 `started_at`/`completed_at`）；PR 包含 `draft`、`created_at`、`updated_at`、`html_url`、作者、head 的 ref 与 sha；job 包含 `run_id`、`html_url`、`runner_name`、起止时间和 steps。时间解析为 UTC 时间类型。
 - 对外提供最近一次响应的限额（limit、remaining、reset），供 P1-04 使用。
@@ -108,16 +108,20 @@
 - 单个 PR 的 run 获取失败时，保留该 PR 的旧数据并标记过期，不据此产生状态转换。
 - 终态确认：PR 由非终态进入 `Passed` 后，继续按 10 秒间隔再刷新一次，仍为 `Passed` 才通知，避免后续 workflow 尚未创建时误报。`Failed` 立即通知。
 - 新 PR 首次出现时若 CI 已是终态，发「新 PR」和对应终态两个通知。head SHA 变化后该 PR 的前一状态视为 `NoChecks`。
-- PR 关闭或合并后移除其状态，不通知；重新打开不再算新 PR。
-- 基线按全部开放 PR 建立，「仅看我的」只在输出时过滤，因此切换该选项不会触发通知。
+- PR 关闭或合并后移除其状态，不通知；重新打开不再算新 PR，其当时的 CI 状态静默接受，之后的变化才通知。
+- 开启「仅看我的」时，被隐藏的 PR 不获取 run，也不产生通知，但仍记为已见过；重新可见后，首次有效观察静默接受。因此切换该选项不会触发通知。
+- 设置 Token 后先请求 `GET /user` 验证并取得登录名，成功后才开始轮询。
+- 已获取过 job 的 run 完成后，再获取一次 job，以得到最终状态。
+- 5 倍放大只作用于 60 秒和 10 秒间隔，不作用于退避。限流恢复时间已过去或过近时，至少暂停 10 秒，避免本机时钟偏差导致连续请求。
+- 限流时取消所有进行中的刷新，恢复后重新完整刷新。
 - 获取 job 日志的错误（除 GitHub API 自身返回的限流外）不影响轮询状态。
 
 **实施拆分**（三步依次交付，各自验收）
 
 *P1-04a 通知判定* `core/src/notification.rs`
 - 每个仓库一个 `Notifier`，内部保存上次观察，不要求调用者传入旧快照。
-- `observe(&mut self, prs: &[PrObservation]) -> Vec<NotificationEvent>`。`PrObservation` 含 PR 号、标题、作者、head SHA、汇总状态、run 的 id/attempt 集合、`fresh`（本次是否成功获取 run）。`fresh = false` 时不产生 CI 状态转换。
-- `needs_confirmation(pr) -> bool`：是否有等待二次确认的 `Passed`。
+- `observe(&mut self, prs: &[PrObservation]) -> Vec<NotificationEvent>`。`PrObservation` 含 PR 号、标题、作者、head SHA、汇总状态、run 的 id/attempt 集合、`fresh`（本次是否成功获取 run）、`visible`。`fresh = false` 时不产生 CI 状态转换。
+- `needs_confirmation(number) -> bool`：是否有等待二次确认的 `Passed`。
 - 首次 `observe` 建立基线。事件按 PR 号、事件类型排序，保证输出稳定。已关闭 PR 的 CI 状态须清理，只保留已见过的 PR 号。
 
 *P1-04b 监控引擎* `core/src/engine/`
@@ -126,12 +130,13 @@
   - `handle_response(now, RequestId, Response) -> Vec<Effect>`
   - `tick(now) -> Vec<Effect>`
   - `next_wakeup() -> Option<DateTime<Utc>>`
-- `Effect` 为：发起请求（带唯一 `RequestId`）、更换数据源 Token、发送通知、发布快照。
+- `Effect` 为：发起请求（带唯一 `RequestId`）、取消请求、更换数据源 Token、发送通知、发布快照、交付日志。
 - 间隔、退避、限流、并发上限 4、请求排队、刷新合并、在途结果丢弃、过期标记、「仅看我的」过滤、快照与 `revision` 全部在引擎内决定。
 
 *P1-04c 异步驱动* `core/src/monitor.rs`
 - 薄封装：执行 `Effect`，把响应、命令和定时唤醒送回引擎；不含任何业务规则。
 - 数据源为 trait，`GitHubClient` 实现它。提供句柄用于发送命令、订阅快照与通知、停止。停止后取消并等待所有任务结束。
+- 单次睡眠不超过 15 秒：系统休眠期间单调时钟可能暂停，须定期以真实时间重新检查。
 
 **必测**：上述每条规则；用假时钟验证间隔、退避和限流；`Failed` 后其他 run 继续完成不重复通知；新 push 的竞态。
 

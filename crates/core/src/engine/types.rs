@@ -1,0 +1,183 @@
+//! Inputs and outputs of the monitoring engine.
+
+use super::snapshot::Snapshot;
+use crate::{GitHubError, Job, NotificationEvent, PullRequest, User, WorkflowRun};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// A GitHub token whose value never appears in debug output.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Token(String);
+
+impl Token {
+    /// Wraps a token value.
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// Returns the secret value, for sending to GitHub only.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Token {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Token(redacted)")
+    }
+}
+
+/// A repository. Names are compared without regard to ASCII case.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepoId {
+    /// Owner login.
+    pub owner: String,
+    /// Repository name.
+    pub name: String,
+}
+
+impl RepoId {
+    /// Creates a repository ID.
+    pub fn new(owner: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            owner: owner.into(),
+            name: name.into(),
+        }
+    }
+}
+
+impl PartialEq for RepoId {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+    }
+}
+
+impl Eq for RepoId {}
+
+/// An instruction from the user interface.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    /// Uses a new token and starts over.
+    SetToken(Token),
+    /// Forgets the token and stops polling.
+    ClearToken,
+    /// Starts watching a repository.
+    AddRepo(RepoId),
+    /// Stops watching a repository.
+    RemoveRepo(RepoId),
+    /// Shows only pull requests written by the authenticated user.
+    SetOnlyMine(bool),
+    /// Refreshes every repository now, unless rate limited.
+    Refresh,
+    /// Keeps the jobs of one pull request loaded. Replaces the previous one.
+    OpenDetail {
+        /// Repository of the pull request.
+        repo: RepoId,
+        /// Pull request number.
+        number: u64,
+    },
+    /// Stops loading jobs for the open pull request.
+    CloseDetail,
+    /// Downloads the log of a completed job.
+    FetchLog {
+        /// Repository of the job.
+        repo: RepoId,
+        /// Job ID.
+        job_id: u64,
+        /// Returned with the matching [`Effect::DeliverLog`].
+        ticket: u64,
+    },
+}
+
+/// Identifies one request for its whole life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RequestId(pub u64);
+
+/// A read from GitHub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    /// The authenticated user.
+    User,
+    /// Open pull requests.
+    Pulls {
+        /// Repository to read.
+        repo: RepoId,
+    },
+    /// Workflow runs of a commit.
+    Runs {
+        /// Repository to read.
+        repo: RepoId,
+        /// Head commit SHA.
+        sha: String,
+    },
+    /// Jobs of a workflow run.
+    Jobs {
+        /// Repository to read.
+        repo: RepoId,
+        /// Workflow run ID.
+        run_id: u64,
+    },
+    /// The log of a job.
+    Log {
+        /// Repository to read.
+        repo: RepoId,
+        /// Job ID.
+        job_id: u64,
+    },
+}
+
+/// The end of a job's log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JobLog {
+    /// Log text, treated as plain text.
+    pub text: String,
+    /// Whether the beginning was cut off.
+    pub truncated: bool,
+}
+
+/// A successful answer to a [`Request`] of the same name.
+#[derive(Debug, Clone)]
+pub enum Response {
+    /// The authenticated user.
+    User(User),
+    /// Open pull requests.
+    Pulls(Vec<PullRequest>),
+    /// Workflow runs of a commit.
+    Runs(Vec<WorkflowRun>),
+    /// Jobs of a workflow run.
+    Jobs(Vec<Job>),
+    /// The log of a job.
+    Log(JobLog),
+}
+
+/// A notification together with the repository it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Notification {
+    /// Repository of the pull request.
+    pub repo: RepoId,
+    /// What to announce.
+    #[serde(flatten)]
+    pub event: NotificationEvent,
+}
+
+/// Something the driver must do on behalf of the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// Use this token for later requests, or none at all.
+    UseToken(Option<Token>),
+    /// Send a request and report its result under the same ID.
+    Send(RequestId, Request),
+    /// Abort a request. Its result would be ignored.
+    Cancel(RequestId),
+    /// Show a notification.
+    Notify(Notification),
+    /// Publish new state.
+    Publish(Snapshot),
+    /// Answer a [`Command::FetchLog`].
+    DeliverLog {
+        /// Ticket of the command.
+        ticket: u64,
+        /// The log or the reason it is unavailable.
+        result: Result<JobLog, GitHubError>,
+    },
+}

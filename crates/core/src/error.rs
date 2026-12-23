@@ -34,4 +34,7 @@ pub enum GitHubError {
     /// The HTTP client could not be constructed.
     #[error("HTTP client build error")]
     ClientBuild,
+    /// The request was dropped because its result is no longer wanted.
+    #[error("request cancelled")]
+    Cancelled,
 }
