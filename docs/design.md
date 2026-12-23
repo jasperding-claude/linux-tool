@@ -44,11 +44,13 @@ CI 机器: crates/agent (systemd 服务，只监听本机 Unix socket)
 见 [tasks/phase-2.md](tasks/phase-2.md)。
 
 ### 第三阶段：关联与历史
+见 [tasks/phase-3.md](tasks/phase-3.md)。
 - 以 GitHub job 的 `runner_name` 关联 agent 的 runner 名称；重名时结合仓库/组织地址区分，仍有歧义则显示「无法确定」。
 - 按 job 起止时间切出资源曲线；容器 job 通过 cgroup 单独统计。
 - 告警：磁盘、内存、runner 掉线，需持续一段时间才触发，避免抖动。
 
 ### 第四阶段：打包发布
+见 [tasks/phase-4.md](tasks/phase-4.md)。
 - macOS arm64/x64 安装包；Linux x64/arm64 agent 与 systemd 安装脚本。
 
 ## 已知限制

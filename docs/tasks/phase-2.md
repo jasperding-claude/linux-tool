@@ -26,11 +26,15 @@ core::machines ── 启动系统 ssh 子进程 ──▶ pr-monitor-agent conn
 
 agent 只读：协议中没有任何能改变机器状态的请求。
 
-## 待真机核实
-以下来自对 runner 的了解，公开文档没有正式说明。**P2-03 开工前必须用真实 runner 核实**，不符时先改本规格：
-1. runner 安装目录中的 `.runner` 是 JSON，含 `agentName`、`gitHubUrl`、`workFolder`，文件开头可能有 UTF-8 BOM。
-2. 监听进程的命令行首项是 `<安装目录>/bin/Runner.Listener` 的绝对路径（以服务方式或 `run.sh` 启动均如此）。
-3. 执行 job 时，`Runner.Worker` 是对应 `Runner.Listener` 的子孙进程，job 结束后退出。
+## runner 的事实依据
+公开文档没有正式说明，以下在 GitHub 托管 runner（运行同一套 runner 程序）上实测确认：
+1. 监听进程命令行首项是 `<安装目录>/bin/Runner.Listener` 的绝对路径，`comm` 为 `Runner.Listener`；普通用户可从 `/proc/<pid>/cmdline` 读到。
+2. 执行 job 时，`<安装目录>/bin/Runner.Worker` 是 Listener 的子进程，job 的步骤是 Worker 的子孙进程。
+3. 安装目录中的 `.runner` 是 JSON，权限 644。
+
+仍属推断，实现须兼容，并由用户在自建 runner 上验收：
+- 托管 runner 的字段首字母大写（`AgentName`），自建 runner 据了解为小写（`agentName`、`gitHubUrl`、`workFolder`）：字段名不区分大小写；缺少 `gitHubUrl` 时为 `null`；文件开头可能有 UTF-8 BOM。
+- runner 自动更新后，程序可能位于 `bin.<版本>` 目录：首项的上级目录名为 `bin` 或以 `bin.` 开头都算，其上一级是安装目录。
 
 同目录的 `.credentials`、`.credentials_rsaparams` 含有凭据，**任何情况下都不得读取**。
 
@@ -108,7 +112,7 @@ agent 只读：协议中没有任何能改变机器状态的请求。
 
 若 `/proc` 以 `hidepid` 挂载，导致看不到其他用户的进程，`sample` 中标出 `processes_restricted`，界面说明原因，不得显示成「未运行」。
 
-**必测**：三种状态；多个 runner 同时执行；子孙进程、被收养进程、pid 复用；短命进程的 CPU；`comm` 含 `) (`；采样过程中进程消失；带 BOM 的 `.runner`；登记、更新、移除；未登记的 runner；`hidepid`；确认从不打开 `.credentials*`。
+**必测**：三种状态；多个 runner 同时执行；子孙进程、被收养进程、pid 复用；短命进程的 CPU；`comm` 含 `) (`；采样过程中进程消失；带 BOM 的 `.runner`；登记、更新、移除；未登记的 runner；`hidepid`；确认从不打开 `.credentials*`；`bin.<版本>` 目录；字段名大小写。CI 中另对真实 runner 执行 `runner scan` 和 `status`，须识别为 `busy`。
 
 ## P2-04 agent 服务（`crates/agent`）
 命令：`serve`、`connect`、`status`（在本机打印一次可读的当前状态，便于排错）、`runner …`、`--version`。
