@@ -4,7 +4,7 @@ GitHub Pull Request 与 CI 机器监控桌面软件。
 
 ## 开发环境
 
-需要 Rust stable、Node.js 22.12+、npm，以及 Tauri 2 在当前平台所需的系统依赖。
+需要 Rust stable、Node.js 22.22.2+、24.15.0+ 或 26+、npm，以及 Tauri 2 在当前平台所需的系统依赖。
 
 ## 启动
 

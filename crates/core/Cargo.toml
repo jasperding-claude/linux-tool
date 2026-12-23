@@ -5,3 +5,16 @@ publish = false
 edition.workspace = true
 
 [dependencies]
+chrono = { version = "0.4", features = ["serde", "clock"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+url = "2"
+urlencoding = "2"
+futures-util = "0.3"
+tokio = { version = "1", features = ["time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time", "sync"] }
+wiremock = "0.6"
