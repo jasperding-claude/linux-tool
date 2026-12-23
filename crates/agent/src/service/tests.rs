@@ -58,16 +58,17 @@ async fn with_service<F: Future<Output = ()>>(path: &Path, client: F) {
     let (stop, done) = oneshot::channel();
     let mut ready = Some(ready);
     let root = Root::new(path.parent().unwrap());
+    let config = path.with_extension("json");
     let server = serve(
         path,
         root,
-        move |_| {
+        &config,
+        move || {
             if let Some(tx) = ready.take() {
                 tx.send(()).unwrap();
             }
-            Vec::new()
+            12500
         },
-        || 12500,
         async { done.await.unwrap() },
     );
     let check = async {
@@ -181,14 +182,15 @@ async fn late_ticks_do_not_burst() {
     let dir = fixture();
     let path = dir.path().join("agent.sock");
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let config = path.with_extension("json");
     let server = serve(
         &path,
         Root::new(dir.path()),
-        move |elapsed| {
-            tx.send(elapsed).unwrap();
-            Vec::new()
+        &config,
+        move || {
+            tx.send(Instant::now()).unwrap();
+            42
         },
-        || 42,
         std::future::pending(),
     );
     let check = async {
@@ -239,7 +241,8 @@ fn termination_signals_clean_up_the_socket() {
                     .unwrap()
                     .success());
             };
-            let server = start(&path, Root::new(dir.path()));
+            let config = path.with_extension("json");
+            let server = start(&path, Root::new(dir.path()), &config);
             let (result, ()) =
                 timeout(Duration::from_secs(5), async { tokio::join!(server, stop) })
                     .await
@@ -286,4 +289,52 @@ fn numbers_the_protocol_cannot_express_become_unknown() {
     assert_eq!((sample.host.cpu, sample.host.load), (None, None));
     let job = sample.runners[0].job.unwrap();
     assert_eq!((job.cpu, job.memory), (None, Some(1)));
+}
+
+#[tokio::test]
+async fn scanned_runner_is_busy_in_status() {
+    let dir = fixture();
+    let path = dir.path().join("agent.sock");
+    let root = Root::new(dir.path());
+    fs::write(
+        root.path(".runner"),
+        r#"{"agentName":"build\u001b[2J\nnode"}"#,
+    )
+    .unwrap();
+    fs::write(root.path("proc/uptime"), "10.00 1.00").unwrap();
+    fs::write(root.path("proc/loadavg"), "0.25 0.50 1.00").unwrap();
+    for (pid, comm) in [(2, "Runner.Listener"), (3, "Runner.Worker")] {
+        let proc = root.path(format!("proc/{pid}"));
+        fs::create_dir(&proc).unwrap();
+        fs::write(
+            proc.join("stat"),
+            format!(
+                "{pid} ({comm}) S {} 0 0 0 0 0 0 0 0 0 10 1 0 0 0 0 1 0 0 0 128",
+                pid - 1
+            ),
+        )
+        .unwrap();
+        fs::write(
+            proc.join("cmdline"),
+            format!("{}/bin/{comm}\0", dir.path().display()),
+        )
+        .unwrap();
+    }
+    crate::runner::command(&root, &path.with_extension("json"), &["scan".into()]).unwrap();
+    with_service(&path, async {
+        let text = cli::status(&path).await.unwrap();
+        assert!(text.contains(r"build\u{1b}[2J\nnode"));
+        assert!(!text.contains('\x1b'));
+        for value in [
+            "busy",
+            "job CPU unknown",
+            "RSS ~",
+            "processes 1",
+            "elapsed 10s",
+            "0.25 0.50 1.00",
+        ] {
+            assert!(text.contains(value), "{text}");
+        }
+    })
+    .await;
 }

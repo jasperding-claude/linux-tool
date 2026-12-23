@@ -4,6 +4,7 @@ mod cli;
 mod history;
 mod host;
 mod root;
+mod runner;
 mod service;
 
 pub use cli::run;

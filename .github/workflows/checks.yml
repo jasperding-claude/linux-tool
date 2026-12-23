@@ -21,7 +21,45 @@ jobs:
       - run: npm --prefix ui run typecheck
       - run: npm --prefix ui test
       - run: npm --prefix ui run build
+  agent:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.os }}
+    env:
+      BINARY: target/${{ matrix.target }}/release/pr-monitor-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { toolchain: stable, targets: "${{ matrix.target }}" }
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools shellcheck
+      - run: shellcheck packaging/agent/*.sh
+      - run: cargo build --release -p pr-monitor-agent --target ${{ matrix.target }}
+      - name: The binary is static
+        run: file "$BINARY" && ! readelf -l "$BINARY" | grep INTERP
+      - name: Install, upgrade and remove
+        run: sudo packaging/agent/test-install.sh --yes-modify-this-machine "$BINARY"
+      - name: The runner of this very job is busy
+        run: |
+          sudo packaging/agent/install.sh "$BINARY"
+          sleep 5
+          sudo pr-monitor-agent status | tee status.txt
+          grep -E '\) busy$' status.txt
+          grep -E 'job CPU [0-9.]+ cores, RSS ~[0-9.]+ MiB, processes [0-9]+' status.txt
+          ! grep -E 'unnamed|unregistered|unknown' status.txt
+          df -m --output=target,used,avail
+          systemctl show pr-monitor-agent -p MemoryCurrent -p CPUUsageNSec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-${{ matrix.target }}
+          path: ${{ env.BINARY }}
+          retention-days: 14
   macos:
+    # Machines are scarce, so do not queue for outdated commits.
+    concurrency: { group: "macos-${{ github.ref }}", cancel-in-progress: true }
     runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4

@@ -4,7 +4,7 @@ mod client;
 mod socket;
 
 use crate::{HostSampler, Root, SAMPLE_INTERVAL};
-use pr_monitor_protocol::{AgentMessage, Hello, RunnerSample, Sample, PREAMBLE, VERSION};
+use pr_monitor_protocol::{AgentMessage, Hello, Sample, PREAMBLE, VERSION};
 use std::{
     future::Future,
     io,
@@ -87,12 +87,13 @@ fn sanitize(sample: &mut Sample) {
 async fn serve(
     path: &Path,
     root: Root,
-    mut runners: impl FnMut(Duration) -> Vec<RunnerSample>,
-    now: impl Fn() -> i64,
+    config: &Path,
+    mut now: impl FnMut() -> i64,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let mut greeting = hello(&root)?;
-    let mut host = HostSampler::new(root);
+    let mut host = HostSampler::new(root.clone());
+    let mut sampler = crate::runner::Sampler::default();
     let bound = socket::bind(path).await?;
     let archive = client::SharedArchive::default();
     let (samples, _) = watch::channel(Arc::new(Vec::new()));
@@ -107,11 +108,13 @@ async fn serve(
             _ = &mut shutdown => return Ok(()),
             _ = ticks.tick() => {
                 let elapsed = start.elapsed();
+                let time = now();
+                let (runners, processes_restricted) = sampler.sample(&root, config, elapsed, time);
                 let mut sample = Sample {
-                    time: now(),
+                    time,
                     host: host.sample(elapsed),
-                    runners: runners(elapsed),
-                    processes_restricted: false,
+                    runners,
+                    processes_restricted,
                 };
                 sanitize(&mut sample);
                 archive.write().await.record(&sample);
@@ -144,10 +147,10 @@ async fn serve(
 }
 
 /// Listen until the service manager or terminal asks us to stop.
-pub(crate) async fn start(path: &Path, root: Root) -> io::Result<()> {
+pub(crate) async fn start(path: &Path, root: Root, config: &Path) -> io::Result<()> {
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    serve(path, root, |_| Vec::new(), utc, async move {
+    serve(path, root, config, utc, async move {
         tokio::select! {
             _ = term.recv() => {}
             _ = interrupt.recv() => {}

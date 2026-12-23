@@ -2936,6 +2936,8 @@ dependencies = [
  "getrandom 0.4.4",
  "pr-monitor-protocol",
  "rustix",
+ "serde",
+ "serde_json",
  "socket2",
  "tempfile",
  "tokio",

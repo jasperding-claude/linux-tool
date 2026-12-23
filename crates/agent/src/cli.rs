@@ -53,21 +53,14 @@ pub(crate) async fn status(path: &Path) -> io::Result<String> {
         while let Some(message) = reader.next_message().map_err(io::Error::other)? {
             match message {
                 AgentMessage::Hello(h) => {
-                    text = format!("{} (agent {})", h.hostname, h.agent_version)
+                    text = format!(
+                        "{} (agent {})",
+                        escape(&h.hostname),
+                        escape(&h.agent_version)
+                    )
                 }
                 AgentMessage::Sample(s) => {
-                    let cpu = s
-                        .host
-                        .cpu
-                        .map_or_else(|| "unknown".into(), |v| format!("{:.2} cores", v.busy));
-                    let memory = s.host.memory.map_or_else(
-                        || "unknown".into(),
-                        |m| format!("{} / {} MiB", m.used >> 20, m.total >> 20),
-                    );
-                    return Ok(format!(
-                        "{text}\nCPU {cpu}, memory {memory}, runners {}",
-                        s.runners.len()
-                    ));
+                    return Ok(describe(text, s));
                 }
                 _ => {}
             }
@@ -75,13 +68,118 @@ pub(crate) async fn status(path: &Path) -> io::Result<String> {
     }
 }
 
+/// Keep terminal control sequences out of local command output.
+pub(crate) fn escape(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.chars() {
+        if ch.is_control() {
+            out.extend(ch.escape_default());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn describe(text: String, s: pr_monitor_protocol::Sample) -> String {
+    use pr_monitor_protocol::RunnerState;
+    let cpu = |v: Option<f64>| v.map_or_else(|| "unknown".into(), |v| format!("{v:.2} cores"));
+    let memory = s.host.memory.map_or_else(
+        || "unknown".into(),
+        |m| format!("{} / {} MiB", m.used >> 20, m.total >> 20),
+    );
+    let load = s.host.load.map_or_else(
+        || "unknown".into(),
+        |v| format!("{:.2} {:.2} {:.2}", v.one, v.five, v.fifteen),
+    );
+    let mut lines = vec![
+        text,
+        format!(
+            "CPU {}, memory {memory}, load (1/5/15 min) {load}",
+            cpu(s.host.cpu.map(|c| c.busy))
+        ),
+    ];
+    match s.host.disks {
+        None => lines.push("disks unknown".into()),
+        Some(disks) if disks.is_empty() => lines.push("no local disks".into()),
+        Some(disks) => {
+            for d in disks {
+                let space = d.space.map_or_else(
+                    || "unknown".into(),
+                    |v| {
+                        format!(
+                            "{} MiB used, {} MiB available",
+                            v.used >> 20,
+                            v.available >> 20
+                        )
+                    },
+                );
+                lines.push(format!("disk {} {space}", escape(&d.mount)));
+            }
+        }
+    }
+    if s.processes_restricted {
+        lines.push(
+            "hidepid restricts process visibility, missing runners have unknown state".into(),
+        );
+    }
+    lines.push(format!(
+        "runners {} (local processes only, idle does not imply connected, containers excluded)",
+        s.runners.len()
+    ));
+    for r in s.runners {
+        let state = match r.state {
+            Some(RunnerState::Busy) => "busy",
+            Some(RunnerState::Idle) => "idle",
+            Some(RunnerState::NotRunning) => "not_running",
+            _ => "unknown",
+        };
+        let label = if r.registered {
+            r.name.as_deref().unwrap_or("unnamed")
+        } else {
+            "unregistered"
+        };
+        lines.push(format!(
+            "  {} ({}) {state}",
+            escape(label),
+            escape(&r.directory)
+        ));
+        if let Some(j) = r.job {
+            let rss = j.memory.map_or_else(
+                || "unknown".into(),
+                |b| format!("~{:.2} MiB", b as f64 / 1048576.),
+            );
+            let age = j.started_at.map_or_else(
+                || "unknown".into(),
+                |t| format!("{}s", s.time.saturating_sub(t).max(0) / 1000),
+            );
+            lines.push(format!(
+                "    job CPU {}, RSS {rss}, processes {}, elapsed {age}",
+                cpu(j.cpu),
+                j.processes
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
 /// Runs one command with the standard streams of this process.
-pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
-    let command = args.next();
-    let command = command
-        .as_deref()
-        .and_then(|s| s.to_str())
-        .filter(|_| args.next().is_none());
+pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
+    let mut args: Vec<_> = args.collect();
+    let mut config = OsString::from("/etc/pr-monitor-agent/config.json");
+    let custom = args.iter().position(|s| s == "--config");
+    if let Some(i) = custom {
+        if i + 1 >= args.len() {
+            eprintln!("--config requires a path");
+            return ExitCode::FAILURE;
+        }
+        config = args.remove(i + 1);
+        args.remove(i);
+    }
+    let config = Path::new(&config);
+    let command = args.first().and_then(|s| s.to_str()).filter(|cmd| {
+        *cmd == "runner" || (args.len() == 1 && (custom.is_none() || *cmd == "serve"))
+    });
     let path = Path::new(SOCKET);
     let result = Builder::new_current_thread()
         .enable_all()
@@ -89,7 +187,10 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         .and_then(|runtime| {
             let result = runtime.block_on(async {
                 match command {
-                    Some("serve") => service::start(path, crate::Root::default()).await,
+                    Some("serve") => service::start(path, crate::Root::default(), config).await,
+                    Some("runner") => {
+                        crate::runner::command(&crate::Root::default(), config, &args[1..])
+                    }
                     Some("connect") => connect(path, tokio::io::stdin(), tokio::io::stdout()).await,
                     Some("status") => status(path).await.map(|text| println!("{text}")),
                     Some("--version") => {
@@ -98,7 +199,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
                     }
                     _ => Err(io::Error::new(
                         ErrorKind::InvalidInput,
-                        "usage: pr-monitor-agent serve|connect|status|--version",
+                        "usage: pr-monitor-agent serve|runner [--config PATH]|connect|status|--version",
                     )),
                 }
             });
@@ -114,7 +215,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
             } else {
                 (1, error.to_string())
             };
-            eprintln!("{message}");
+            eprintln!("{}", escape(&message));
             code.into()
         }
     }
@@ -124,6 +225,31 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> ExitCode {
 mod tests {
     use super::*;
     use tokio::net::UnixListener;
+
+    #[test]
+    fn status_shows_hidden_processes_and_escapes_disk_names() {
+        use pr_monitor_protocol::{Disk, DiskSpace, HostSample, Sample};
+        let text = describe(
+            "host".into(),
+            Sample {
+                time: 0,
+                host: HostSample {
+                    disks: Some(vec![Disk {
+                        mount: "/disk\u{9b}\r".into(),
+                        space: Some(DiskSpace {
+                            used: 1 << 20,
+                            available: 2 << 20,
+                        }),
+                    }]),
+                    ..Default::default()
+                },
+                runners: vec![],
+                processes_restricted: true,
+            },
+        );
+        assert!(text.contains("hidepid"));
+        assert!(text.contains(r"disk /disk\u{9b}\r 1 MiB used, 2 MiB available"));
+    }
 
     #[tokio::test]
     async fn connect_failures_have_stable_codes_and_no_stdout() {
