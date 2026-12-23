@@ -385,24 +385,26 @@ fn credentials_and_unrelated_cmdlines_are_never_opened() {
 #[cfg(target_os = "linux")]
 #[test]
 fn real_proc_identifies_a_running_worker() {
-    use std::io::{Read, Write};
+    use std::io::Read;
     use std::process::{Command, Stdio};
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");
     fs::create_dir(&bin).unwrap();
     let path = bin.join("Runner.Worker");
-    fs::copy("/bin/cat", &path).unwrap();
+    // Unlike some versions of cat, a shell runs under any name.
+    fs::copy("/bin/sh", &path).unwrap();
     let mut child = Command::new(path)
+        .args(["-c", "echo x; read -r _"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     // Wait for exec to finish publishing the new comm and cmdline.
-    child.stdin.as_mut().unwrap().write_all(b"x").unwrap();
     child.stdout.as_mut().unwrap().read_exact(&mut [0]).unwrap();
     let result = Table::read(&Root::default());
     let pid = child.id();
-    assert!(child.wait().unwrap().success());
+    // Closing its input ends the shell.
+    child.wait().unwrap();
     assert_eq!(
         result.unwrap().workers[dir.path().to_str().unwrap()].pid,
         pid
