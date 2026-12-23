@@ -10,17 +10,11 @@ GitHub Pull Request 与 CI 机器监控桌面软件。
 
 ```bash
 npm --prefix ui ci
-npx tauri dev --config src-tauri/tauri.conf.json
+npm --prefix ui run tauri dev
 ```
 
-## 检查
+构建桌面应用（不打包安装程序）
 
 ```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-npm --prefix ui run typecheck
-npm --prefix ui test
-npm --prefix ui run build
-npx tauri build --no-bundle --config src-tauri/tauri.conf.json
+npm --prefix ui run tauri -- build --no-bundle
 ```
