@@ -1,0 +1,72 @@
+import * as api from './api';
+import { useAction } from './hooks';
+import { AddRepoForm, Notices } from './parts';
+import { repoKey, repoName } from './text';
+import { TokenForm, TokenHelp } from './TokenPage';
+import type { AppState, NotificationSettings } from './types';
+
+const NOTIFICATIONS: [keyof NotificationSettings, string][] = [
+  ['new_pr', '出现新 PR'],
+  ['ci_started', 'CI 开始'],
+  ['needs_attention', 'CI 需要处理'],
+  ['ci_failed', 'CI 失败'],
+  ['ci_passed', 'CI 通过'],
+];
+
+export function SettingsPage({ state, login, onClose }: { state: AppState; login: string; onClose: () => void }) {
+  const { settings, monitor } = state;
+  const token = useAction();
+  const repos = useAction();
+  return (
+    <main className="settings">
+      <button type="button" onClick={onClose}>← 返回</button>
+      <h1>设置</h1>
+      <Notices state={state} />
+
+      <section aria-labelledby="repos-title">
+        <h2 id="repos-title">仓库</h2>
+        <ul>
+          {monitor.repos.map(({ repo }) => (
+            <li key={repoKey(repo)}>
+              <span className="name">{repoName(repo)}</span>
+              <button
+                type="button" aria-label={`移除 ${repoName(repo)}`} disabled={repos.busy}
+                onClick={() => void repos.run(() => api.removeRepo(repo))}
+              >
+                移除
+              </button>
+            </li>
+          ))}
+        </ul>
+        {repos.error && <p className="field-error" role="alert">{repos.error}</p>}
+        <AddRepoForm />
+      </section>
+
+      <section aria-labelledby="notifications-title">
+        <h2 id="notifications-title">通知</h2>
+        {NOTIFICATIONS.map(([key, label]) => (
+          <label className="check" key={key}>
+            <input
+              type="checkbox" checked={settings.notifications[key]}
+              onChange={(event) => void api.updateSettings({
+                ...settings,
+                notifications: { ...settings.notifications, [key]: event.target.checked },
+              })}
+            />
+            {label}
+          </label>
+        ))}
+      </section>
+
+      <section aria-labelledby="token-title">
+        <h2 id="token-title">Token</h2>
+        <p>当前账号：{login}</p>
+        <button type="button" disabled={token.busy} onClick={() => void token.run(api.clearToken)}>移除 Token</button>
+        {token.error && <p className="field-error" role="alert">{token.error}</p>}
+        <h3>更换 Token</h3>
+        <TokenForm />
+        <TokenHelp />
+      </section>
+    </main>
+  );
+}

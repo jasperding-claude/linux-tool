@@ -3,6 +3,7 @@
 /// Name used by the desktop application.
 pub const APPLICATION_NAME: &str = "PR Monitor";
 
+mod app;
 mod cache;
 mod client;
 mod config;
@@ -17,6 +18,7 @@ mod repo_input;
 mod status;
 mod token_store;
 
+pub use app::*;
 pub use client::{Clock, GitHubClient, RateLimitInfo, SystemClock};
 pub use config::*;
 pub use engine::*;

@@ -18,3 +18,5 @@ npm --prefix ui run tauri dev
 ```bash
 npm --prefix ui run tauri -- build --no-bundle
 ```
+
+开发版可用环境变量 `PR_MONITOR_API_URL` 指向本机的模拟 GitHub 服务（仅调试构建有效）。

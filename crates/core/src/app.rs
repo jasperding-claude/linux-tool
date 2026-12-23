@@ -1,0 +1,322 @@
+//! What the user interface can do, independent of any window toolkit.
+
+use crate::{
+    Clock, Command, Config, ConfigProblem, ConfigSaveError, ConfigStore, DataSource, ErrorKind,
+    GitHubError, JobLog, Monitor, MonitorHandle, Notification, NotificationSettings, RepoId,
+    Snapshot, Token, TokenStore, TokenStoreError,
+};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use thiserror::Error;
+use tokio::sync::{mpsc, watch};
+
+/// Longer input is certainly not a token.
+const MAX_TOKEN_LENGTH: usize = 1024;
+
+/// Settings the user can change directly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    /// Whether to show only the user's own pull requests.
+    pub only_mine: bool,
+    /// Which notifications to show.
+    pub notifications: NotificationSettings,
+}
+
+/// Everything the user interface needs. Never contains the token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AppState {
+    /// Increases whenever any other field changes.
+    pub revision: u64,
+    /// The stored token has not been read yet.
+    pub starting: bool,
+    /// Repositories, pull requests and CI.
+    pub monitor: Snapshot,
+    /// Current settings.
+    pub settings: Settings,
+    /// Why the saved settings could not be used.
+    pub config_problem: Option<ConfigProblem>,
+    /// The last change to the settings could not be written to disk.
+    pub settings_unsaved: bool,
+    /// Why the stored token could not be read.
+    pub token_problem: Option<TokenStoreError>,
+}
+
+/// Why an action failed.
+#[derive(Debug, Error, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum AppError {
+    /// The text is not a repository.
+    #[error("invalid repository")]
+    InvalidRepo,
+    /// The repository is already watched.
+    #[error("repository is already watched")]
+    DuplicateRepo,
+    /// The repository is not watched.
+    #[error("repository is not watched")]
+    UnknownRepo,
+    /// The text cannot be a token.
+    #[error("invalid token")]
+    InvalidToken,
+    /// The token could not be stored or removed.
+    #[error("credential store error")]
+    TokenStore {
+        /// What went wrong.
+        reason: TokenStoreError,
+    },
+    /// GitHub did not deliver.
+    #[serde(rename = "github")]
+    #[error("GitHub request failed")]
+    GitHub {
+        /// What went wrong.
+        reason: ErrorKind,
+        /// When to try again, if rate limited.
+        retry_at: Option<DateTime<Utc>>,
+    },
+}
+
+impl From<GitHubError> for AppError {
+    fn from(error: GitHubError) -> Self {
+        Self::GitHub {
+            reason: (&error).into(),
+            retry_at: match error {
+                GitHubError::RateLimited { retry_at } => Some(retry_at),
+                _ => None,
+            },
+        }
+    }
+}
+
+struct Inner {
+    store: ConfigStore,
+    config: Config,
+    state: AppState,
+}
+
+/// The running application. Cheap to clone.
+#[derive(Clone)]
+pub struct App {
+    monitor: MonitorHandle,
+    tokens: Arc<dyn TokenStore>,
+    /// Keeps the stored token and the one in use from drifting apart.
+    token_order: Arc<tokio::sync::Mutex<()>>,
+    inner: Arc<Mutex<Inner>>,
+    states: watch::Sender<Arc<AppState>>,
+}
+
+impl App {
+    /// Starts monitoring the configured repositories with the stored token.
+    /// Must be called within a Tokio runtime.
+    pub fn start(
+        source: Arc<dyn DataSource>,
+        clock: Arc<dyn Clock>,
+        tokens: Arc<dyn TokenStore>,
+        (store, config, config_problem): (ConfigStore, Config, Option<ConfigProblem>),
+    ) -> (Self, mpsc::UnboundedReceiver<Notification>) {
+        let (monitor, notifications) = Monitor::start(source, clock);
+        let handle = monitor.handle();
+        handle.send(Command::SetOnlyMine(config.only_mine));
+        for repo in &config.repos {
+            handle.send(Command::AddRepo(repo.clone()));
+        }
+        let state = AppState {
+            revision: 0,
+            starting: true,
+            monitor: (*handle.snapshot()).clone(),
+            settings: settings_of(&config),
+            config_problem,
+            settings_unsaved: false,
+            token_problem: None,
+        };
+        let app = Self {
+            monitor: handle.clone(),
+            tokens,
+            token_order: Arc::default(),
+            states: watch::channel(Arc::new(state.clone())).0,
+            inner: Arc::new(Mutex::new(Inner {
+                store,
+                config,
+                state,
+            })),
+        };
+
+        tokio::spawn({
+            let app = app.clone();
+            let mut snapshots = handle.subscribe();
+            async move {
+                while snapshots.changed().await.is_ok() {
+                    app.change(|_| {});
+                }
+                // Keeps the monitor alive for as long as it is followed.
+                drop(monitor);
+            }
+        });
+        tokio::spawn({
+            let app = app.clone();
+            async move { app.load_token().await }
+        });
+        (app, notifications)
+    }
+
+    /// The current state.
+    pub fn state(&self) -> Arc<AppState> {
+        self.states.borrow().clone()
+    }
+
+    /// Follows the state. Slow readers skip to the latest one.
+    pub fn subscribe(&self) -> watch::Receiver<Arc<AppState>> {
+        self.states.subscribe()
+    }
+
+    /// Stores a token and starts using it.
+    pub async fn set_token(&self, input: String) -> Result<(), AppError> {
+        let text = input.trim();
+        if text.is_empty()
+            || text.len() > MAX_TOKEN_LENGTH
+            || !text.chars().all(|c| c.is_ascii_graphic())
+        {
+            return Err(AppError::InvalidToken);
+        }
+        let token = Token::new(text);
+        let _order = self.token_order.lock().await;
+        let stored = token.clone();
+        self.with_tokens(move |tokens| tokens.save(&stored))
+            .await
+            .map_err(|reason| AppError::TokenStore { reason })?;
+        self.monitor.send(Command::SetToken(token));
+        self.change(|inner| inner.state.token_problem = None);
+        Ok(())
+    }
+
+    /// Stops using the token and removes it from storage.
+    pub async fn clear_token(&self) -> Result<(), AppError> {
+        let _order = self.token_order.lock().await;
+        // Stop using it even if it cannot be removed.
+        self.monitor.send(Command::ClearToken);
+        self.with_tokens(|tokens| tokens.delete())
+            .await
+            .map_err(|reason| AppError::TokenStore { reason })?;
+        self.change(|inner| inner.state.token_problem = None);
+        Ok(())
+    }
+
+    /// Starts watching a repository given as `owner/repo` or URL.
+    pub fn add_repo(&self, input: &str) -> Result<(), AppError> {
+        let repo: RepoId = input.parse().map_err(|_| AppError::InvalidRepo)?;
+        self.change(|inner| {
+            if !inner.config.add_repo(repo.clone()) {
+                return Err(AppError::DuplicateRepo);
+            }
+            inner.save();
+            self.monitor.send(Command::AddRepo(repo));
+            Ok(())
+        })
+    }
+
+    /// Stops watching a repository.
+    pub fn remove_repo(&self, repo: RepoId) -> Result<(), AppError> {
+        self.change(|inner| {
+            if !inner.config.remove_repo(&repo) {
+                return Err(AppError::UnknownRepo);
+            }
+            inner.save();
+            self.monitor.send(Command::RemoveRepo(repo));
+            Ok(())
+        })
+    }
+
+    /// Replaces the settings.
+    pub fn update_settings(&self, settings: Settings) {
+        self.change(|inner| {
+            inner.config.only_mine = settings.only_mine;
+            inner.config.notifications = settings.notifications;
+            inner.save();
+            self.monitor.send(Command::SetOnlyMine(settings.only_mine));
+        });
+    }
+
+    /// Refreshes everything now, unless rate limited.
+    pub fn refresh(&self) {
+        self.monitor.send(Command::Refresh);
+    }
+
+    /// Keeps the jobs of this pull request loaded, or of none.
+    pub fn open_detail(&self, target: Option<(RepoId, u64)>) {
+        self.monitor.send(match target {
+            Some((repo, number)) => Command::OpenDetail { repo, number },
+            None => Command::CloseDetail,
+        });
+    }
+
+    /// Downloads the log of a completed job in a watched repository.
+    pub async fn job_log(&self, repo: RepoId, job_id: u64) -> Result<JobLog, AppError> {
+        if !self.lock().config.repos.contains(&repo) {
+            return Err(AppError::UnknownRepo);
+        }
+        Ok(self.monitor.fetch_log(repo, job_id).await?)
+    }
+
+    async fn load_token(&self) {
+        let _order = self.token_order.lock().await;
+        let result = self.with_tokens(|tokens| tokens.load()).await;
+        if let Ok(Some(token)) = &result {
+            self.monitor.send(Command::SetToken(token.clone()));
+            // Avoid showing "no token" for a moment.
+            let _ = self
+                .monitor
+                .subscribe()
+                .wait_for(|snapshot| snapshot.auth != crate::AuthView::Missing)
+                .await;
+        }
+        self.change(|inner| {
+            inner.state.starting = false;
+            inner.state.token_problem = result.err();
+        });
+    }
+
+    /// Credential stores may block while the system asks for permission.
+    async fn with_tokens<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&dyn TokenStore) -> Result<T, TokenStoreError> + Send + 'static,
+    ) -> Result<T, TokenStoreError> {
+        let tokens = Arc::clone(&self.tokens);
+        tokio::task::spawn_blocking(move || work(&*tokens))
+            .await
+            .unwrap_or(Err(TokenStoreError::Failed))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Applies a change and publishes the state if it is different.
+    fn change<T>(&self, change: impl FnOnce(&mut Inner) -> T) -> T {
+        let mut inner = self.lock();
+        let result = change(&mut inner);
+        inner.state.settings = settings_of(&inner.config);
+        inner.state.monitor = (*self.monitor.snapshot()).clone();
+        if inner.state != **self.states.borrow() {
+            inner.state.revision += 1;
+            self.states.send_replace(Arc::new(inner.state.clone()));
+        }
+        result
+    }
+}
+
+impl Inner {
+    fn save(&mut self) {
+        let result = self.store.save(&self.config);
+        // A protected file is already reported as `config_problem`.
+        self.state.settings_unsaved = matches!(result, Err(ConfigSaveError::Io(_)));
+    }
+}
+
+fn settings_of(config: &Config) -> Settings {
+    Settings {
+        only_mine: config.only_mine,
+        notifications: config.notifications.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

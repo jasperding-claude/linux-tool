@@ -1,13 +1,15 @@
 //! Where the GitHub token is kept between runs.
 
 use crate::Token;
+use serde::Serialize;
 use std::sync::{Mutex, PoisonError};
 use thiserror::Error;
 
 /// Why the token could not be stored or read.
 ///
 /// Carries no details, because backend errors can contain the secret itself.
-#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Error, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TokenStoreError {
     /// The store is missing, locked, or the user denied access.
     #[error("credential store is not accessible")]
