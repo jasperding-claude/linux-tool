@@ -1,0 +1,19 @@
+[package]
+name = "pr-monitor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "pr_monitor_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "pr-monitor"
+path = "src/main.rs"
+
+[dependencies]
+pr-monitor-core = { path = "../crates/core" }
+tauri.workspace = true
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
