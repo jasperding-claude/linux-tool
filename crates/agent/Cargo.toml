@@ -1,0 +1,12 @@
+[package]
+name = "pr-monitor-agent"
+version.workspace = true
+publish = false
+edition.workspace = true
+
+[dependencies]
+pr-monitor-protocol = { path = "../protocol" }
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+tempfile = "3"

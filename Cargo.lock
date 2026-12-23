@@ -2930,6 +2930,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pr-monitor-agent"
+version = "0.1.0"
+dependencies = [
+ "pr-monitor-protocol",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "pr-monitor-core"
 version = "0.1.0"
 dependencies = [

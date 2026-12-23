@@ -69,12 +69,13 @@ agent 只读：协议中没有任何能改变机器状态的请求。
 | CPU | `/proc/stat`，忙 = 总量 − idle − iowait；`guest` 已含在 `user` 中，不重复计算。另给出 iowait、steal |
 | 内存 | `/proc/meminfo`，已用 = `MemTotal − MemAvailable`；另给出 swap 已用与总量 |
 | 负载 | `/proc/loadavg` 的 1、5、15 分钟值 |
-| 网络 | `/proc/net/dev`，每秒收发字节。排除 `lo` 及虚拟接口（在 `/sys/devices/virtual/net` 下），避免容器流量重复计算 |
+| 网络 | `/proc/net/dev`，每秒收发字节。排除 `lo` 及虚拟接口（在 `/sys/devices/virtual/net` 下），避免容器流量重复计算；从属于另一块物理网卡的接口（部分云主机的 VF）同样排除 |
 | 磁盘空间 | `/proc/self/mountinfo` 中由块设备支持的挂载及 ZFS、btrfs；同一文件系统只列一次。每 30 秒更新。可用量取非特权用户可用的 `f_bavail`，使用率按 `已用 /（已用 + 可用）` 计算，与 `df` 一致 |
 | 磁盘 IO | `/proc/diskstats`，每秒读写字节，只计整盘，不计分区、loop、dm、md |
 
 - 首次采样没有基准，速率类指标为 `null`。计数器变小（回绕、重置、网卡重建）时该项本次为 `null`。
 - 网络文件系统（NFS、CIFS、FUSE 等）不统计，因为 `statvfs` 可能长时间阻塞。`statvfs` 在独立线程执行，超过 5 秒则该挂载为 `null`，不影响其他指标；上一次未返回时不再为它新开线程。
+- 只读映像（squashfs、erofs、iso9660、udf）不列出，因为它们总是满的。
 - 任一数据源读取或解析失败只影响对应指标，不得使 agent 退出。
 
 **必测**：每个指标的计算；首次采样；计数器变小；字段缺失与格式异常；虚拟网卡与重复挂载的排除；`statvfs` 卡住。
