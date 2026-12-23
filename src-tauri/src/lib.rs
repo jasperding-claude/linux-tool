@@ -5,7 +5,7 @@ mod tray;
 
 pub use keychain::Keychain;
 
-use pr_monitor_core::machines::Machines;
+use pr_monitor_core::machines::{Connection, Machines};
 use pr_monitor_core::{App, ConfigStore, GitHubClient, SystemClock};
 use std::{error::Error, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
@@ -94,11 +94,18 @@ fn start(tauri: &AppHandle) -> Result<(), Box<dyn Error>> {
         )
     });
     let mut states = app.subscribe();
-    let tray = Tray::new(tauri, &app.state())?;
+    let tray = Arc::new(Tray::new(tauri, &app.state())?);
+    let machine_tray = tray.clone();
     tauri.manage(app.clone());
     let handle = tauri.clone();
     tauri.manage(tauri::async_runtime::block_on(async {
         Machines::start(app.clone(), "/usr/bin/ssh", move |state| {
+            let id = state.machine.id.clone();
+            let online = (!state.removed).then_some(state.connection == Connection::Connected);
+            let tray = machine_tray.clone();
+            let _ = handle.run_on_main_thread(move || {
+                let _ = tray.machine(id, online);
+            });
             let _ = handle.emit("machine_changed", state);
         })
     }));

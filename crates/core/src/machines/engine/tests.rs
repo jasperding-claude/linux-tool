@@ -253,11 +253,12 @@ fn all_times_use_desktop_clock_and_history_expires_offline() {
             Some(now.wall - 50)
         );
         e.receive(now, history(q.request_id, 0));
-        assert!(e.history.range(offset - 1, offset, offset).is_empty());
-        let chunks = e.history.range(offset, offset + 1, offset);
-        assert_eq!(chunks[0].host[0].time, offset);
-        assert_eq!(chunks[0].disks[0].points[0].time, offset);
-        assert_eq!(chunks[0].runners[0].points[0].time, offset);
+        let before = e.history.range(offset - 1, offset, offset, 360);
+        assert!(before.host.is_empty() && before.disks.is_empty() && before.runners.is_empty());
+        let result = e.history.range(offset, offset + 1, offset, 360);
+        assert_eq!(result.host[0].time, offset);
+        assert_eq!(result.disks[0].points[0].time, offset);
+        assert_eq!(result.runners[0].points[0].time, offset);
         e.fail(now, Reason::LoginDenied, String::new(), 0);
         e.tick(time(now.wall + 1));
         assert!(!e.state.history_available);

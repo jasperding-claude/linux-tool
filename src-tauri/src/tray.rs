@@ -2,7 +2,7 @@
 
 use crate::show_main_window;
 use pr_monitor_core::{App, AppState, AuthView, Status};
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex};
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -107,14 +107,37 @@ impl Icon {
     }
 }
 
+#[derive(Default)]
+struct MachineRow {
+    online: HashMap<String, bool>,
+    shown: Option<String>,
+}
+
+impl MachineRow {
+    fn change(&mut self, id: String, online: Option<bool>) -> Option<String> {
+        if let Some(value) = online {
+            self.online.insert(id, value);
+        } else {
+            self.online.remove(&id);
+        }
+        let total = self.online.len();
+        let connected = self.online.values().filter(|&&v| v).count();
+        (total > 0).then(|| format!("机器：{connected} 台在线，{} 台离线", total - connected))
+    }
+}
+
 /// The icon in the menu bar.
 pub struct Tray {
     icon: TrayIcon<Wry>,
     summary: MenuItem<Wry>,
     shown: Mutex<View>,
+    menu: Menu<Wry>,
+    machines: MenuItem<Wry>,
+    row: Mutex<MachineRow>,
 }
 
 impl Tray {
+    /// Creates the shared PR and machine menu.
     pub fn new(tauri: &AppHandle, state: &AppState) -> tauri::Result<Self> {
         let view = View::new(state);
         let summary = MenuItem::with_id(tauri, "summary", &view.summary, false, None::<&str>)?;
@@ -144,7 +167,32 @@ impl Tray {
             icon,
             summary,
             shown: Mutex::new(view),
+            menu,
+            machines: MenuItem::with_id(tauri, "machines", "", false, None::<&str>)?,
+            row: Mutex::default(),
         })
+    }
+
+    /// Updates just the machine row, leaving the PR icon alone.
+    pub fn machine(&self, id: String, online: Option<bool>) -> tauri::Result<()> {
+        let mut row = self
+            .row
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let next = row.change(id, online);
+        if row.shown == next {
+            return Ok(());
+        }
+        if let Some(text) = &next {
+            self.machines.set_text(text)?;
+            if row.shown.is_none() {
+                self.menu.insert(&self.machines, 1)?;
+            }
+        } else {
+            self.menu.remove(&self.machines)?;
+        }
+        row.shown = next;
+        Ok(())
     }
 
     /// Shows the new state, if it looks any different.
@@ -178,6 +226,26 @@ mod tests {
         overall_status, ErrorKind, NotificationSettings, PrView, RepoId, RepoView, Settings,
         Snapshot,
     };
+
+    #[test]
+    fn machine_row_counts_connections_and_disappears_after_last_removal() {
+        let mut row = MachineRow::default();
+        assert_eq!(
+            row.change("a".into(), Some(true)).as_deref(),
+            Some("机器：1 台在线，0 台离线")
+        );
+        row.change("b".into(), Some(true));
+        let text = row.change("c".into(), Some(false));
+        assert_eq!(text.as_deref(), Some("机器：2 台在线，1 台离线"));
+        assert_eq!(row.change("c".into(), Some(false)), text);
+        assert_eq!(
+            row.change("b".into(), Some(false)).as_deref(),
+            Some("机器：1 台在线，2 台离线")
+        );
+        row.change("a".into(), None);
+        row.change("c".into(), None);
+        assert_eq!(row.change("b".into(), None), None);
+    }
 
     fn state(auth: AuthView, statuses: &[Status]) -> AppState {
         let prs = statuses

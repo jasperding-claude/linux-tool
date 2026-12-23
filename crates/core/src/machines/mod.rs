@@ -134,15 +134,17 @@ impl Machines {
         find(&self.workers.lock().await, id)?.send(Command::Retry)
     }
 
-    /// Cached chunks in [from, to), preserving each agent aggregation interval.
+    /// One desktop-time history in [from, to), bounded per series.
     pub async fn get_machine_history(
         &self,
         id: &str,
         from: i64,
         to: i64,
-    ) -> Result<Vec<History>, AppError> {
+        max_points: u32,
+    ) -> Result<History, AppError> {
         let (reply, answer) = oneshot::channel();
-        find(&self.workers.lock().await, id)?.send(Command::History(from, to, reply))?;
+        find(&self.workers.lock().await, id)?
+            .send(Command::History(from, to, max_points, reply))?;
         answer.await.map_err(|_| AppError::System)
     }
 

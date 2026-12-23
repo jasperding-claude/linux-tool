@@ -219,8 +219,11 @@ while read -r line; do :; done"#.replace("HELLO",HELLO);
     assert_eq!(request["type"], "get_history");
     assert_eq!(request["from"], 0);
     let t = state.clock_offset_ms + 100000;
-    let history = machines.get_machine_history(&good, t, t + 1).await.unwrap();
-    assert_eq!(history[0].host[0].time, t);
+    let history = machines
+        .get_machine_history(&good, t, t + 1, 360)
+        .await
+        .unwrap();
+    assert_eq!(history.host[0].time, t);
     machines.retry_machine(&bad).await.unwrap();
     event(&mut rx, |s| {
         s.machine.id == bad && s.connection == Connection::Connecting

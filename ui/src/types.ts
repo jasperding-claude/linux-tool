@@ -108,6 +108,88 @@ export interface AppState {
 export interface JobLog { text: string; truncated: boolean }
 
 export type AppError =
+  | { code: 'invalid_target' | 'machine_limit' | 'unknown_machine' }
   | { code: 'invalid_repo' | 'duplicate_repo' | 'unknown_repo' | 'invalid_token' | 'link_not_allowed' | 'system' }
   | { code: 'token_store'; reason: TokenStoreError }
   | { code: 'github'; reason: ErrorKind; retry_at: string | null };
+
+export type Reason =
+  | 'interrupted' | 'login_denied' | 'unknown_host_key' | 'changed_host_key' | 'agent_missing'
+  | 'service_stopped' | 'socket_denied' | 'upgrade_agent' | 'upgrade_desktop' | 'invalid_output';
+
+export type Connection =
+  | { status: 'connecting' }
+  | { status: 'connected' }
+  | { status: 'waiting'; reason: Reason; stderr: string; retry_at: number };
+
+export interface Hello {
+  protocol: number;
+  agent_version: string;
+  hostname: string;
+  start_id: string;
+  time: number;
+  cpu_cores: number | null;
+  memory_total: number | null;
+  sample_interval: number;
+}
+
+export interface Disk { mount: string; space: { used: number; available: number } | null }
+
+export interface HostSample {
+  cpu: { busy: number; iowait: number; steal: number } | null;
+  memory: { used: number; total: number; swap_used: number | null; swap_total: number | null } | null;
+  load: { one: number; five: number; fifteen: number } | null;
+  network: { received: number; sent: number } | null;
+  disks: Disk[] | null;
+  disk_io: { read: number; written: number } | null;
+}
+
+export type RunnerState = 'not_running' | 'idle' | 'busy' | 'unknown';
+
+export interface RunnerSample {
+  directory: string;
+  name: string | null;
+  github_url: string | null;
+  registered: boolean;
+  state: RunnerState | null;
+  job: { started_at: number | null; cpu: number | null; memory: number | null; processes: number } | null;
+}
+
+export interface Sample {
+  time: number;
+  host: HostSample;
+  runners: RunnerSample[];
+  processes_restricted: boolean;
+}
+
+export interface MachineState {
+  id: string;
+  name: string;
+  target: string;
+  revision: number;
+  removed: boolean;
+  connection: Connection;
+  hello: Hello | null;
+  sample: Sample | null;
+  last_sample_at: number | null;
+  stale: boolean;
+  clock_offset_ms: number;
+  clock_skewed: boolean;
+  history_available: boolean;
+}
+
+export interface Stat { avg: number; max: number }
+export type Metric = 'cpu' | 'memory' | 'received' | 'sent' | 'read' | 'written';
+export type HostPoint = { time: number } & Record<Metric, Stat | null>;
+
+export interface History {
+  request_id: number;
+  interval: number;
+  host: HostPoint[];
+  disks: { mount: string; points: { time: number; used: number | null }[] }[];
+  runners: {
+    directory: string;
+    name: string | null;
+    points: { time: number; state: RunnerState | null; cpu: Stat | null; memory_max: number | null }[];
+  }[];
+}

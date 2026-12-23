@@ -90,3 +90,39 @@ nav .check { margin-top: .75rem; padding: .75rem .75rem 0; border-top: 1px solid
   .dashboard { grid-template: auto auto 1fr / 1fr; }
   nav { max-height: 30vh; border-inline-end: 0; border-bottom: 1px solid var(--line); }
 }
+
+.app { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100vh; }
+.app > :last-child { height: auto; overflow: auto; }
+.switcher, .toolbar, .vitals, .legend, .reading { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.switcher { padding: .55rem 1rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+.switcher button { min-width: 5rem; }
+button[aria-pressed=true] { color: var(--accent); border-color: currentColor; font-weight: 600; background: var(--page); }
+.machines { width: 100%; max-width: 82rem; margin: 0 auto; padding: 1rem; overflow-wrap: anywhere; }
+.machines * { min-width: 0; }
+.machines .toolbar { margin-bottom: .6rem; }
+.machines .meta { margin-top: 0; }
+.machine-card, .chart, .runner { display: block; width: 100%; text-align: start; padding: .8rem; margin-bottom: .6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.machine-card .toolbar { margin: 0; }
+.online { color: var(--green); }
+.vitals { gap: .3rem 1.5rem; padding: .4rem 0; font-variant-numeric: tabular-nums; }
+.machine-form { max-width: 36rem; margin: 1rem auto; }
+.machine-form label { display: grid; margin: 1rem 0; gap: .25rem; }
+.machine-form input { width: 100%; }
+.machines summary { cursor: pointer; color: var(--accent); margin-bottom: .75rem; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 27rem), 1fr)); gap: .75rem; }
+.chart { margin: 0; font-variant-numeric: tabular-nums; }
+.chart h3 { margin-top: 0; }
+.legend, .reading { font-size: .9rem; gap: .1rem .65rem; }
+.legend strong::before { content: ''; display: inline-block; width: 1rem; border-top: 2px solid; vertical-align: middle; margin-right: .3rem; }
+.reading { min-height: 1.6rem; }
+.chart svg { display: block; width: 100%; color: var(--muted); fill: currentColor; font-size: 11px; margin: .5rem 0; }
+.chart .grid { stroke: var(--line); opacity: .5; }
+.line-0 { color: var(--blue); fill: currentColor; }
+.line-1 { color: var(--red); fill: currentColor; }
+.dashboard > header { flex-wrap: wrap; }
+@media (max-width: 32rem) {
+  .machines { padding: .6rem; }
+  .vitals { display: grid; }
+  .machines .toolbar .name { flex-basis: 100%; }
+  .prs button { flex-wrap: wrap; }
+}

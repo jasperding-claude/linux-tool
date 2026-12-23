@@ -16,7 +16,7 @@ use tokio::{
 pub(super) enum Command {
     Update(Machine, oneshot::Sender<()>),
     Retry,
-    History(i64, i64, oneshot::Sender<Vec<History>>),
+    History(i64, i64, u32, oneshot::Sender<History>),
     Remove,
 }
 
@@ -134,10 +134,10 @@ async fn run(
                         }
                         ack = Some(done);
                     }
-                    Some(Command::History(from, to, reply)) => {
+                    Some(Command::History(from, to, max_points, reply)) => {
                         let offset = engine.state.clock_offset_ms;
                         engine.history.expire(now(start).wall.saturating_sub(offset));
-                        let _ = reply.send(engine.history.range(from, to, offset));
+                        let _ = reply.send(engine.history.range(from, to, offset, max_points));
                     }
                     stop => {
                         close(&mut session).await;

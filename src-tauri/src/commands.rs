@@ -118,6 +118,9 @@ pub async fn get_machine_history(
     id: String,
     from: i64,
     to: i64,
-) -> Result<Vec<History>, AppError> {
-    machines.get_machine_history(&id, from, to).await
+    max_points: u32,
+) -> Result<History, AppError> {
+    machines
+        .get_machine_history(&id, from, to, max_points)
+        .await
 }
