@@ -25,7 +25,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/$name"
 install -m 0755 "$binary" packaging/agent/install.sh packaging/agent/uninstall.sh "$work/$name"
-install -m 0644 packaging/agent/pr-monitor-agent.service "$work/$name"
+install -m 0644 LICENSE packaging/agent/pr-monitor-agent.service "$work/$name"
 install -m 0644 docs/agent.md "$work/$name/README.md"
 node packaging/licenses.mjs pr-monitor-agent "$target" > "$work/$name/THIRD-PARTY-LICENSES"
 

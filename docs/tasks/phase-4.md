@@ -30,7 +30,7 @@
 - 根 `README.md`：功能、截图、安装、首次使用、Token 所需权限、隐私说明（数据只在 Mac、GitHub 和自己的 CI 机器之间传输）、已知限制。
 - `docs/install-mac.md`：未签名应用首次打开的步骤（系统设置 → 隐私与安全性 → 仍要打开），校验 `SHA256SUMS`；不建议用户全局关闭 Gatekeeper。
 - `docs/agent.md` 补充从 Release 安装与升级；`docs/release.md`：发布步骤与回退方法。
-- 许可证由用户决定：未决定前不添加 `LICENSE`，在交付说明中提示。
+- 本项目使用 MIT 许可证（用户决定），`LICENSE` 随两种安装包分发。
 
 ---
 

@@ -58,3 +58,6 @@ npm --prefix ui run tauri dev
 - 用 `tauri dev` 启动时，macOS 把通知显示在「终端」名下。
 - 调试构建可用环境变量 `PR_MONITOR_API_URL` 指向本机的模拟 GitHub 服务。
 - 架构见 [docs/design.md](docs/design.md)，协作约定与必须通过的检查见 [AGENTS.md](AGENTS.md)，发布步骤见 [docs/release.md](docs/release.md)。
+
+## 许可证
+[MIT](LICENSE)。安装包中的第三方组件及其许可证见包内的 `THIRD-PARTY-LICENSES`。
