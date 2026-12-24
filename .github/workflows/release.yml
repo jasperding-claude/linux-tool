@@ -4,6 +4,11 @@ on:
     tags: ["v*"]
   # Builds everything without creating a release.
   workflow_dispatch:
+    inputs:
+      macos-runner:
+        description: Label of the macOS machine to build on
+        type: string
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -31,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [arm64, x86_64]
-    runs-on: ${{ vars.MACOS_RUNNER || 'macos-15' }}
+    runs-on: ${{ inputs.macos-runner || vars.MACOS_RUNNER || 'macos-15' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }

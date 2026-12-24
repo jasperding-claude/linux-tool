@@ -14,7 +14,7 @@
 4. Release 工作流运行全部检查并构建，然后创建**草稿** Release，包含两个 `.dmg`、两个 agent 压缩包和 `SHA256SUMS`。标签与版本号不一致，或缺少任何一个文件时，不会创建。
 5. 在 GitHub 的 Releases 页面检查草稿，下载并试用后手动发布。
 
-只想试构建时，在 Actions 页面手动运行 Release 工作流。它不会创建 Release，产物在该次运行的 Artifacts 中。
+只想试构建时，在 Actions 页面手动运行 Release 工作流，可以指定 macOS 机器的标签（例如 `macos-14`）。它不会创建 Release，产物在该次运行的 Artifacts 中。
 
 ## 没有 macOS 机器时
 GitHub 可能一直分配不到 macOS 机器，任务会在排队约 15 分钟后被取消，Release 也就不会创建。可选的办法：
