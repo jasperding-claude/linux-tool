@@ -46,7 +46,13 @@ PR 监控和机器监控可以只用其中一项。
 - 安装包没有经过 Apple 公证，首次打开需要手动放行。
 
 ## 开发
-需要 Rust stable、Node.js 24，以及 [Tauri 2 的系统依赖](https://v2.tauri.app/start/prerequisites/)。
+Rust 和 Node.js 的版本由 [mise](https://mise.jdx.dev) 管理，写在 `mise.toml` 中，CI 也使用同样的版本。另外需要 [Tauri 2 的系统依赖](https://v2.tauri.app/start/prerequisites/)。
+
+```bash
+mise install
+```
+
+以下命令假定已在 shell 中[激活 mise](https://mise.jdx.dev/getting-started.html)；没有激活时，在命令前加 `mise exec --`。
 
 ```bash
 npm --prefix ui ci
@@ -57,6 +63,7 @@ npm --prefix ui run tauri dev
 
 - 用 `tauri dev` 启动时，macOS 把通知显示在「终端」名下。
 - 调试构建可用环境变量 `PR_MONITOR_API_URL` 指向本机的模拟 GitHub 服务。
+- 升级 Rust 或 Node.js：修改 `mise.toml` 并提交，CI 会用新版本运行全部检查。
 - 架构见 [docs/design.md](docs/design.md)，协作约定与必须通过的检查见 [AGENTS.md](AGENTS.md)，发布步骤见 [docs/release.md](docs/release.md)。
 
 ## 许可证

@@ -12,8 +12,8 @@ case "${1:-$(uname -m)}" in
 esac
 xcode-select -p >/dev/null 2>&1 ||
     fail "Install the Xcode command line tools first: xcode-select --install"
-command -v cargo >/dev/null || fail "Install Rust first: https://rustup.rs"
-command -v npm >/dev/null || fail "Install Node.js 24 first: https://nodejs.org"
+command -v cargo >/dev/null || fail "Rust is missing. Run: mise install && mise exec -- $0"
+command -v npm >/dev/null || fail "Node.js is missing. Run: mise install && mise exec -- $0"
 if command -v rustup >/dev/null; then
     rustup target add "$target"
 fi

@@ -26,6 +26,8 @@ GitHub PR 与 CI 机器监控桌面软件：Mac 菜单栏应用 + Linux CI 机�
 | `packaging/agent` | agent 的 systemd 单元与安装脚本（P2-05 创建） |
 
 ## 必须通过的检查
+Rust 和 Node.js 的版本只在 `mise.toml` 中设置，用 `mise install` 安装；没有激活 mise 时，在命令前加 `mise exec --`。
+
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings

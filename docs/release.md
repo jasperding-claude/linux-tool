@@ -23,10 +23,10 @@ GitHub 可能一直分配不到 macOS 机器，任务会在排队约 15 分钟�
 - **本机构建**：在 Mac 上分别构建两种芯片的安装包，再与工作流 Artifacts 中的 agent 压缩包放进同一个空目录：
 
   ```bash
-  packaging/mac/build.sh arm64
+  mise exec -- packaging/mac/build.sh arm64
   ```
   ```bash
-  packaging/mac/build.sh x86_64
+  mise exec -- packaging/mac/build.sh x86_64
   ```
 
   在 Linux 上检查文件是否齐全并生成 `SHA256SUMS`（也可以在 Mac 上，需要先安装 `coreutils`），然后手动创建 Release：

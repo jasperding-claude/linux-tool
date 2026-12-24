@@ -22,10 +22,13 @@
 macOS 14 及更早的版本，也可以按住 Control 点击应用，再选择「打开」。
 
 ## 自己构建
-在自己的 Mac 上构建的应用不会被拦下。需要 Xcode 命令行工具、Rust 和 Node.js 24，在仓库目录执行：
+在自己的 Mac 上构建的应用不会被拦下。需要 Xcode 命令行工具和 [mise](https://mise.jdx.dev)，在仓库目录依次执行：
 
 ```bash
-packaging/mac/build.sh
+mise install
+```
+```bash
+mise exec -- packaging/mac/build.sh
 ```
 
 首次构建需要几分钟，结束时打印 `.dmg` 的路径，在 `dist` 目录中。

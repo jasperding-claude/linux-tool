@@ -1,0 +1,4 @@
+# The only place that sets tool versions, for development and for CI.
+[tools]
+node = "24.24.0"
+rust = { version = "1.101.0", components = "clippy,rustfmt" }

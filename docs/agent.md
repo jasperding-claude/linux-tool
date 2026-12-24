@@ -23,13 +23,16 @@ tar xzf pr-monitor-agent-*-x86_64.tar.gz
 sudo ./install.sh ./pr-monitor-agent --user alice
 ```
 
-还没有 Release 时，可以在 Linux 上自己构建同样的压缩包（需要 Rust、Node.js、`musl-tools` 和 `binutils`），结果在 `dist` 目录中：
+还没有 Release 时，可以在 Linux 上自己构建同样的压缩包（需要 [mise](https://mise.jdx.dev)、`musl-tools` 和 `binutils`），结果在 `dist` 目录中：
 
 ```bash
-rustup target add x86_64-unknown-linux-musl
+mise install
 ```
 ```bash
-packaging/agent/package.sh x86_64-unknown-linux-musl
+mise exec -- rustup target add x86_64-unknown-linux-musl
+```
+```bash
+mise exec -- packaging/agent/package.sh x86_64-unknown-linux-musl
 ```
 
 脚本会创建用户 `pr-monitor-agent` 和组 `pr-monitor`，把 `alice` 加入该组，登记正在运行的 runner，启动服务并打印当前状态。脚本不下载任何内容，也不修改 SSH 配置。
