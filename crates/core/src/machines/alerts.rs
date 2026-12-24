@@ -368,7 +368,7 @@ impl Alerts {
 }
 
 fn percent(used: u64, total: u64) -> Option<f64> {
-    (total > 0).then(|| used as f64 * 100. / total as f64)
+    (total > 0).then_some(used as f64 * 100. / total as f64)
 }
 
 #[cfg(test)]
