@@ -11,6 +11,8 @@ export type ErrorKind =
 export type TokenStoreError = 'unavailable' | 'failed';
 
 export interface RepoId { owner: string; name: string }
+/** Repositories available for selection in GitHub order. */
+export interface AvailableRepos { repos: { repo: RepoId; private: boolean }[]; truncated: boolean }
 
 export interface Step {
   number: number | null;

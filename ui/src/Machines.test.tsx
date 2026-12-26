@@ -12,6 +12,7 @@ let push: (m: MachineState) => void;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  backend.listAvailableRepos.mockResolvedValue({ repos: [], truncated: false });
   backend.onAlertsChanged.mockResolvedValue(vi.fn());
   backend.getAlerts.mockResolvedValue([]);
   backend.onJobLinksChanged.mockResolvedValue(vi.fn());

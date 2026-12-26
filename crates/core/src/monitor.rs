@@ -3,8 +3,8 @@
 //! This layer only moves data around. Every decision belongs to the engine.
 
 use crate::{
-    Clock, Command, Effect, Engine, GitHubClient, GitHubError, JobLog, Notification, RateLimitInfo,
-    RepoId, Request, RequestId, Response, Snapshot, Token,
+    AvailableRepos, Clock, Command, Effect, Engine, GitHubClient, GitHubError, JobLog,
+    Notification, RateLimitInfo, RepoId, Request, RequestId, Response, Snapshot, Token,
 };
 use futures_util::future::BoxFuture;
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -35,6 +35,9 @@ impl DataSource for GitHubClient {
     fn fetch(&self, request: Request) -> BoxFuture<'_, Result<Response, GitHubError>> {
         Box::pin(async move {
             Ok(match request {
+                Request::AvailableRepos => {
+                    Response::AvailableRepos(self.list_available_repos().await?)
+                }
                 Request::User => Response::User(self.user().await?),
                 Request::Pulls { repo } => {
                     Response::Pulls(self.pulls(&repo.owner, &repo.name).await?)
@@ -59,8 +62,10 @@ impl DataSource for GitHubClient {
 }
 
 type LogReply = oneshot::Sender<Result<JobLog, GitHubError>>;
+type ReposReply = oneshot::Sender<Result<AvailableRepos, GitHubError>>;
 
 enum Message {
+    ListAvailableRepos(ReposReply),
     Command(Command),
     FetchLog {
         repo: RepoId,
@@ -80,9 +85,16 @@ pub struct MonitorHandle {
 impl MonitorHandle {
     /// Sends a command. Does nothing once the monitor has stopped.
     ///
-    /// Use [`MonitorHandle::fetch_log`] instead of [`Command::FetchLog`].
+    /// For commands with replies use [`Self::fetch_log`] or [`Self::list_available_repos`].
     pub fn send(&self, command: Command) {
         let _ = self.messages.send(Message::Command(command));
+    }
+
+    /// Lists repositories with the currently verified token.
+    pub async fn list_available_repos(&self) -> Result<AvailableRepos, GitHubError> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.messages.send(Message::ListAvailableRepos(reply));
+        answer.await.unwrap_or(Err(GitHubError::Cancelled))
     }
 
     /// Downloads the log of a completed job.
@@ -133,6 +145,7 @@ impl Monitor {
             notifications,
             requests: JoinSet::new(),
             in_flight: HashMap::new(),
+            repos: HashMap::new(),
             logs: HashMap::new(),
             last_ticket: 0,
         };
@@ -166,6 +179,7 @@ struct Driver {
     notifications: mpsc::UnboundedSender<Notification>,
     requests: JoinSet<(RequestId, Result<Response, GitHubError>)>,
     in_flight: HashMap<RequestId, AbortHandle>,
+    repos: HashMap<u64, ReposReply>,
     logs: HashMap<u64, LogReply>,
     last_ticket: u64,
 }
@@ -178,6 +192,12 @@ impl Driver {
                 message = inbox.recv() => match message {
                     Some(Message::Command(command)) => {
                         self.engine.handle_command(self.clock.now(), command)
+                    }
+                    Some(Message::ListAvailableRepos(reply)) => {
+                        self.last_ticket += 1;
+                        let ticket = self.last_ticket;
+                        self.repos.insert(ticket, reply);
+                        self.engine.handle_command(self.clock.now(), Command::ListAvailableRepos { ticket })
                     }
                     Some(Message::FetchLog { repo, job_id, reply }) => {
                         self.last_ticket += 1;
@@ -254,6 +274,11 @@ impl Driver {
                 }
                 Effect::Publish(snapshot) => {
                     self.snapshots.send_replace(Arc::new(snapshot));
+                }
+                Effect::DeliverRepos { ticket, result } => {
+                    if let Some(reply) = self.repos.remove(&ticket) {
+                        let _ = reply.send(result);
+                    }
                 }
                 Effect::DeliverLog { ticket, result } => {
                     if let Some(reply) = self.logs.remove(&ticket) {

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import * as api from './api';
 import { MachineLink, useNavigation } from './JobLinks';
 import { useNow } from './hooks';
-import { AddRepoForm, Notices, StatusBadge } from './parts';
+import { RepoPicker } from './RepoPicker';
+import { Notices, StatusBadge } from './parts';
 import { PrDetail } from './PrDetail';
 import { ERROR, formatAgo, formatDuration, repoKey, repoName, totalElapsed } from './text';
 import type { AppState, PullRequest, Repo, RepoId } from './types';
@@ -78,7 +79,7 @@ function PrList({ repos, onlyMine, now, onOpen }: {
     return (
       <section className="empty">
         <h2>还没有监控任何仓库</h2>
-        <AddRepoForm />
+        <RepoPicker watched={repos} />
       </section>
     );
   }

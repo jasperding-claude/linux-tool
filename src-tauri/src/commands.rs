@@ -2,7 +2,9 @@
 
 use crate::notice;
 use pr_monitor_core::machines::{Alert, History, JobLink, MachineState, Machines};
-use pr_monitor_core::{github_link, App, AppError, AppState, JobLog, RepoId, Settings};
+use pr_monitor_core::{
+    github_link, App, AppError, AppState, AvailableRepos, JobLog, RepoId, Settings,
+};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
@@ -31,6 +33,18 @@ pub async fn clear_token(app: State<'_, App>) -> Result<(), AppError> {
 #[tauri::command]
 pub fn add_repo(app: State<'_, App>, input: String) -> Result<(), AppError> {
     app.add_repo(&input)
+}
+
+/// Lists repositories visible to the signed-in user.
+#[tauri::command]
+pub async fn list_available_repos(app: State<'_, App>) -> Result<AvailableRepos, AppError> {
+    app.list_available_repos().await
+}
+
+/// Starts monitoring the selection.
+#[tauri::command]
+pub fn add_repos(app: State<'_, App>, repos: Vec<RepoId>) -> Result<(), AppError> {
+    app.add_repos(repos)
 }
 
 #[tauri::command]

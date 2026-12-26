@@ -56,6 +56,8 @@ pub fn run() {
             commands::set_token,
             commands::clear_token,
             commands::add_repo,
+            commands::list_available_repos,
+            commands::add_repos,
             commands::remove_repo,
             commands::update_settings,
             commands::refresh,

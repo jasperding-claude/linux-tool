@@ -32,6 +32,7 @@ struct FakeSource {
     gate: Semaphore,
     alive: AtomicUsize,
     most_alive: AtomicUsize,
+    requested: tokio::sync::Notify,
     sent: Mutex<Vec<(u64, Request)>>,
     tokens: Mutex<Vec<Option<String>>>,
     crash_on_pulls: bool,
@@ -44,6 +45,7 @@ impl FakeSource {
             gate: Semaphore::new(if open { Semaphore::MAX_PERMITS } else { 0 }),
             alive: AtomicUsize::new(0),
             most_alive: AtomicUsize::new(0),
+            requested: tokio::sync::Notify::new(),
             sent: Mutex::new(Vec::new()),
             tokens: Mutex::new(Vec::new()),
             crash_on_pulls: false,
@@ -79,6 +81,7 @@ impl DataSource for FakeSource {
                 .unwrap()
                 .push((self.start.elapsed().as_secs(), request.clone()));
             if !matches!(request, Request::User) {
+                self.requested.notify_one();
                 self.gate.acquire().await.unwrap().forget();
             }
             Ok(match request {
@@ -91,6 +94,7 @@ impl DataSource for FakeSource {
                 }
                 Request::Runs { .. } => Response::Runs(Vec::new()),
                 Request::Jobs { .. } => Response::Jobs(Vec::new()),
+                Request::AvailableRepos => Response::AvailableRepos(Default::default()),
                 Request::Log { job_id, .. } => Response::Log(JobLog {
                     text: format!("log {job_id}"),
                     truncated: false,
@@ -310,5 +314,27 @@ async fn works_end_to_end_with_the_github_client() {
     assert_eq!(notification.event.kind, NotificationKind::CiFailed);
     assert_eq!(notification.event.number, 7);
     assert_eq!(notification.repo, RepoId::new("acme", "app"));
+    monitor.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn replacing_token_cancels_pending_repository_list() {
+    let source = Arc::new(FakeSource::new(false));
+    let monitor = start(&source, 0);
+    let handle = monitor.handle();
+    wait_until(&handle, |s| matches!(s.auth, AuthView::Valid { .. })).await;
+    let pending = tokio::spawn({
+        let handle = handle.clone();
+        async move { handle.list_available_repos().await }
+    });
+    source.requested.notified().await;
+    assert!(source
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(_, request)| matches!(request, Request::AvailableRepos)));
+    handle.send(Command::SetToken(Token::new("replacement")));
+    assert_eq!(pending.await.unwrap(), Err(GitHubError::Cancelled));
     monitor.stop().await;
 }

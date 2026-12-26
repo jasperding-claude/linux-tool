@@ -14,6 +14,7 @@ const disk: Alert = { machine_id: 'm1', kind: 'disk_full', mount: '/<b>', since 
 
 beforeEach(() => {
   vi.resetAllMocks();
+  backend.listAvailableRepos.mockResolvedValue({ repos: [], truncated: false });
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2026, 0, 1, 10, 0));
   backend.getState.mockResolvedValue(appState());

@@ -38,6 +38,9 @@ enum Auth {
 
 /// Why a request was made, so that its result reaches the right place.
 enum Purpose {
+    AvailableRepos {
+        ticket: u64,
+    },
     User,
     Pulls {
         repo: RepoId,
@@ -60,9 +63,23 @@ enum Purpose {
 }
 
 impl Purpose {
+    fn fail_caller(&self, error: GitHubError, effects: &mut Vec<Effect>) {
+        match *self {
+            Self::Log { ticket, .. } => effects.push(Effect::DeliverLog {
+                ticket,
+                result: Err(error),
+            }),
+            Self::AvailableRepos { ticket } => effects.push(Effect::DeliverRepos {
+                ticket,
+                result: Err(error),
+            }),
+            _ => {}
+        }
+    }
+
     fn repo(&self) -> Option<&RepoId> {
         match self {
-            Self::User => None,
+            Self::User | Self::AvailableRepos { .. } => None,
             Self::Pulls { repo }
             | Self::Runs { repo, .. }
             | Self::Jobs { repo, .. }
@@ -73,6 +90,7 @@ impl Purpose {
     fn request(&self) -> Request {
         match self {
             Self::User => Request::User,
+            Self::AvailableRepos { .. } => Request::AvailableRepos,
             Self::Pulls { repo } => Request::Pulls { repo: repo.clone() },
             Self::Runs { repo, sha, .. } => Request::Runs {
                 repo: repo.clone(),
@@ -187,7 +205,18 @@ impl Engine {
                 repo,
                 job_id,
                 ticket,
-            } => self.fetch_log(now, repo, job_id, ticket, &mut effects),
+            } => self.on_demand(
+                now,
+                Purpose::Log {
+                    repo,
+                    job_id,
+                    ticket,
+                },
+                &mut effects,
+            ),
+            Command::ListAvailableRepos { ticket } => {
+                self.on_demand(now, Purpose::AvailableRepos { ticket }, &mut effects)
+            }
         }
         self.advance(now, &mut effects);
         effects
@@ -253,35 +282,16 @@ impl Engine {
         }
     }
 
-    fn fetch_log(
-        &mut self,
-        now: DateTime<Utc>,
-        repo: RepoId,
-        job_id: u64,
-        ticket: u64,
-        effects: &mut Vec<Effect>,
-    ) {
-        let error = if !matches!(self.auth, Auth::Valid { .. }) {
-            GitHubError::Unauthorized
+    fn on_demand(&mut self, now: DateTime<Utc>, purpose: Purpose, effects: &mut Vec<Effect>) {
+        if !matches!(self.auth, Auth::Valid { .. }) {
+            purpose.fail_caller(GitHubError::Unauthorized, effects);
         } else if let Some(retry_at) = self.paused_until.filter(|until| *until > now) {
-            GitHubError::RateLimited { retry_at }
+            purpose.fail_caller(GitHubError::RateLimited { retry_at }, effects);
         } else {
             let id = self.new_id();
             // The user is waiting for this one.
-            self.queue.push_front((
-                id,
-                Purpose::Log {
-                    repo,
-                    job_id,
-                    ticket,
-                },
-            ));
-            return;
-        };
-        effects.push(Effect::DeliverLog {
-            ticket,
-            result: Err(error),
-        });
+            self.queue.push_front((id, purpose));
+        }
     }
 
     fn apply(
@@ -292,24 +302,20 @@ impl Engine {
         result: Result<Response, GitHubError>,
         effects: &mut Vec<Effect>,
     ) {
-        let log_ticket = match &purpose {
-            Purpose::Log { ticket, .. } => Some(*ticket),
-            _ => None,
-        };
         match &result {
             Err(GitHubError::RateLimited { retry_at }) => {
                 let retry_at = (*retry_at).max(now + MIN_RATE_LIMIT_PAUSE);
                 let until = self.paused_until.map_or(retry_at, |at| at.max(retry_at));
-                if let Some(ticket) = log_ticket {
-                    effects.push(Effect::DeliverLog {
-                        ticket,
-                        result: Err(GitHubError::RateLimited { retry_at: until }),
-                    });
-                }
+                purpose.fail_caller(GitHubError::RateLimited { retry_at: until }, effects);
                 self.pause(until, effects);
                 return;
             }
-            Err(GitHubError::Unauthorized) if log_ticket.is_none() => {
+            Err(GitHubError::Unauthorized)
+                if !matches!(
+                    purpose,
+                    Purpose::Log { .. } | Purpose::AvailableRepos { .. }
+                ) =>
+            {
                 self.drop_requests(effects, GitHubError::Unauthorized, |_| true);
                 for repo in &mut self.repos {
                     repo.interrupt(now, ErrorKind::Unauthorized);
@@ -321,6 +327,13 @@ impl Engine {
         }
 
         match purpose {
+            Purpose::AvailableRepos { ticket } => {
+                let result = expect(result, |response| match response {
+                    Response::AvailableRepos(repos) => Some(repos),
+                    _ => None,
+                });
+                effects.push(Effect::DeliverRepos { ticket, result });
+            }
             Purpose::User => self.apply_user(now, result),
             Purpose::Pulls { repo } => {
                 let result = expect(result, |response| match response {
@@ -428,7 +441,7 @@ impl Engine {
         }
     }
 
-    /// Drops matching requests, whether queued or in flight. Logs get `error`.
+    /// Drops matching requests, whether queued or in flight. Callers get `error`.
     fn drop_requests(
         &mut self,
         effects: &mut Vec<Effect>,
@@ -454,12 +467,7 @@ impl Engine {
             }
         }
         for purpose in dropped {
-            if let Purpose::Log { ticket, .. } = purpose {
-                effects.push(Effect::DeliverLog {
-                    ticket,
-                    result: Err(error.clone()),
-                });
-            }
+            purpose.fail_caller(error.clone(), effects);
         }
     }
 

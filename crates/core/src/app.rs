@@ -1,9 +1,9 @@
 //! What the user interface can do, independent of any window toolkit.
 
 use crate::{
-    AlertSettings, Clock, Command, Config, ConfigProblem, ConfigSaveError, ConfigStore, DataSource,
-    ErrorKind, GitHubError, JobLog, Monitor, MonitorHandle, Notification, NotificationSettings,
-    RepoId, Snapshot, Token, TokenStore, TokenStoreError,
+    AlertSettings, AvailableRepos, Clock, Command, Config, ConfigProblem, ConfigSaveError,
+    ConfigStore, DataSource, ErrorKind, GitHubError, JobLog, Monitor, MonitorHandle, Notification,
+    NotificationSettings, RepoId, Snapshot, Token, TokenStore, TokenStoreError,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -239,6 +239,31 @@ impl App {
             self.monitor.send(Command::AddRepo(repo));
             Ok(())
         })
+    }
+
+    /// Lists repositories visible to the current user on demand.
+    pub async fn list_available_repos(&self) -> Result<AvailableRepos, AppError> {
+        Ok(self.monitor.list_available_repos().await?)
+    }
+
+    /// Adds all new repositories after validating the entire selection.
+    pub fn add_repos(&self, repos: Vec<RepoId>) -> Result<(), AppError> {
+        if !repos.iter().all(RepoId::is_valid) {
+            return Err(AppError::InvalidRepo);
+        }
+        self.change(|inner| {
+            let added: Vec<_> = repos
+                .into_iter()
+                .filter(|repo| inner.config.add_repo(repo.clone()))
+                .collect();
+            if !added.is_empty() {
+                inner.save();
+                for repo in added {
+                    self.monitor.send(Command::AddRepo(repo));
+                }
+            }
+        });
+        Ok(())
     }
 
     /// Stops watching a repository.

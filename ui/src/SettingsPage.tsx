@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import * as api from './api';
 import { AlertOptions } from './Alerts';
 import { useAction } from './hooks';
-import { AddRepoForm, Notices } from './parts';
+import { RepoPicker } from './RepoPicker';
+import { Notices } from './parts';
 import { repoKey, repoName } from './text';
 import { TokenForm, TokenHelp } from './TokenPage';
 import type { AppState, NotificationSettings } from './types';
@@ -46,7 +47,7 @@ export function SettingsPage({ state, login, onClose }: { state: AppState; login
           ))}
         </ul>
         {repos.error && <p className="field-error" role="alert">{repos.error}</p>}
-        <AddRepoForm />
+        <RepoPicker watched={monitor.repos} />
       </section>
 
       <section aria-labelledby="notifications-title">

@@ -587,3 +587,103 @@ async fn plain_http_non_loopback_is_rejected() {
         Err(GitHubError::InvalidBaseUrl)
     ));
 }
+
+fn repository(owner: &str, name: &str, private: bool, archived: bool) -> serde_json::Value {
+    serde_json::json!({
+        "owner": {"login": owner}, "name": name, "private": private, "archived": archived,
+        "full_name": "ignore/me", "unknown": 42
+    })
+}
+
+#[tokio::test]
+async fn available_repos_follow_push_order_and_stop_after_three_pages() {
+    for more in [false, true] {
+        let server = MockServer::start().await;
+        for (index, name) in ["z", "a", "b"].into_iter().enumerate() {
+            let request = if index == 0 {
+                Mock::given(method("GET"))
+                    .and(path("/user/repos"))
+                    .and(query_param(
+                        "affiliation",
+                        "owner,collaborator,organization_member",
+                    ))
+                    .and(query_param("sort", "pushed"))
+                    .and(query_param("direction", "desc"))
+                    .and(query_param("per_page", "100"))
+            } else {
+                Mock::given(method("GET")).and(path(format!("/page-{index}")))
+            };
+            let mut response =
+                ResponseTemplate::new(200).set_body_json([repository("octo", name, false, false)]);
+            if index < 2 || more {
+                response =
+                    response.insert_header("link", format!("</page-{}>; rel=\"next\"", index + 1));
+            }
+            request
+                .and(header("authorization", "Bearer secret"))
+                .respond_with(response)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let client = GitHubClient::new(&server.uri(), "secret").unwrap();
+        let result = client.list_available_repos().await.unwrap();
+        assert_eq!(result.truncated, more);
+        assert_eq!(
+            result
+                .repos
+                .iter()
+                .map(|item| item.repo.name.as_str())
+                .collect::<Vec<_>>(),
+            ["z", "a", "b"]
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+    }
+}
+
+#[tokio::test]
+async fn available_repos_keep_first_active_spelling_and_privacy() {
+    let server = MockServer::start().await;
+    Mock::given(path("/user/repos"))
+        .respond_with(ResponseTemplate::new(200).set_body_json([
+            repository("octo", "old", false, true),
+            repository("Octo", "Tools", true, false),
+            repository("OCTO", "tools", false, false),
+        ]))
+        .mount(&server)
+        .await;
+    let result = GitHubClient::new(&server.uri(), "secret")
+        .unwrap()
+        .list_available_repos()
+        .await
+        .unwrap();
+    assert_eq!(result.repos.len(), 1);
+    let item = &result.repos[0];
+    assert_eq!(item.repo.owner, "Octo");
+    assert_eq!(item.repo.name, "Tools");
+    assert!(item.private);
+}
+
+#[tokio::test]
+async fn available_repos_require_all_fields() {
+    for field in ["owner", "login", "name", "private", "archived"] {
+        let server = MockServer::start().await;
+        let mut item = repository("octo", "tools", false, false);
+        let parent = if field == "login" {
+            &mut item["owner"]
+        } else {
+            &mut item
+        };
+        parent.as_object_mut().unwrap().remove(field);
+        Mock::given(path("/user/repos"))
+            .respond_with(ResponseTemplate::new(200).set_body_json([item]))
+            .mount(&server)
+            .await;
+        let client = GitHubClient::new(&server.uri(), "secret").unwrap();
+        assert_eq!(
+            client.list_available_repos().await,
+            Err(GitHubError::Decode),
+            "{field}"
+        );
+    }
+}

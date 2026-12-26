@@ -4,6 +4,7 @@ use crate::{
     logs::{self, ERROR_BODY_LIMIT, LOG_TOTAL_TIMEOUT},
     model::*,
     pagination::{self, ListShape, PageGuard},
+    AvailableRepo, AvailableRepos, RepoId,
 };
 use chrono::{DateTime, Duration, Utc};
 use reqwest::{header, Client, Response, StatusCode};
@@ -382,6 +383,50 @@ impl GitHubClient {
         let path = url.path().trim_end_matches('/').to_owned();
         url.set_path(&path);
         self.get(url).await
+    }
+
+    /// Lists up to three pages of unarchived repositories in push order.
+    pub async fn list_available_repos(&self) -> Result<AvailableRepos, GitHubError> {
+        #[derive(serde::Deserialize)]
+        struct Repository {
+            owner: User,
+            name: String,
+            private: bool,
+            archived: bool,
+        }
+
+        let mut url = self.append_segments(&["user"]);
+        append_path(&mut url, "repos");
+        url.query_pairs_mut()
+            .append_pair("affiliation", "owner,collaborator,organization_member")
+            .append_pair("sort", "pushed")
+            .append_pair("direction", "desc")
+            .append_pair("per_page", "100");
+
+        let mut guard = PageGuard::new();
+        let mut output = AvailableRepos::default();
+        for _ in 0..3 {
+            guard.visit(&url)?;
+            let response = self.get_bytes(url).await?;
+            let page: Vec<Repository> =
+                serde_json::from_slice(&response.body).map_err(|_| GitHubError::Decode)?;
+            for item in page {
+                let repo = RepoId::new(item.owner.login, item.name);
+                if !item.archived && !output.repos.iter().any(|entry| entry.repo == repo) {
+                    output.repos.push(AvailableRepo {
+                        repo,
+                        private: item.private,
+                    });
+                }
+            }
+            let Some(next) = pagination::parse_next_link(response.link.as_deref(), &self.base)?
+            else {
+                return Ok(output);
+            };
+            url = next;
+        }
+        output.truncated = true;
+        Ok(output)
     }
 
     /// Fetches open pull requests ordered by most recently updated.

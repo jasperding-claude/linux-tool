@@ -88,6 +88,7 @@ struct Sim {
     /// Every request with the second at which it was sent.
     sent: Vec<(i64, String)>,
     notes: Vec<(i64, u64, NotificationKind)>,
+    lists: Vec<(u64, Result<AvailableRepos, GitHubError>)>,
     logs: Vec<(u64, Result<JobLog, GitHubError>)>,
     cancelled: Vec<RequestId>,
     published: Vec<Snapshot>,
@@ -106,6 +107,7 @@ impl Sim {
             in_flight: Vec::new(),
             sent: Vec::new(),
             notes: Vec::new(),
+            lists: Vec::new(),
             logs: Vec::new(),
             cancelled: Vec::new(),
             published: Vec::new(),
@@ -158,6 +160,7 @@ impl Sim {
                         Request::Pulls { repo } => format!("pulls {}", repo.name),
                         Request::Runs { sha, .. } => format!("runs {sha}"),
                         Request::Jobs { run_id, .. } => format!("jobs {run_id}"),
+                        Request::AvailableRepos => "available repos".into(),
                         Request::Log { job_id, .. } => format!("log {job_id}"),
                     };
                     self.sent.push((self.now, text));
@@ -173,6 +176,7 @@ impl Sim {
                         .push((self.now, note.event.number, note.event.kind));
                 }
                 Effect::Publish(snapshot) => self.published.push(snapshot),
+                Effect::DeliverRepos { ticket, result } => self.lists.push((ticket, result)),
                 Effect::DeliverLog { ticket, result } => self.logs.push((ticket, result)),
             }
         }
@@ -195,6 +199,7 @@ impl Sim {
                     .cloned()
                     .unwrap_or_else(|| Ok(vec![job(run_id * 10)]))?,
             ),
+            Request::AvailableRepos => Response::AvailableRepos(Default::default()),
             Request::Log { job_id, .. } => Response::Log(JobLog {
                 text: format!("log {job_id}"),
                 truncated: false,
@@ -909,6 +914,28 @@ fn only_mine_hides_and_does_not_poll_other_authors() {
     sim.command(Command::SetOnlyMine(true));
     sim.answer();
     assert_eq!(sim.notes, []);
+}
+
+#[test]
+fn available_repos_do_not_change_polling_or_notifications() {
+    let mut sim = Sim::watching(vec![passed(1)]);
+    let before = sim.engine.snapshot().clone();
+    sim.command(Command::ListAvailableRepos { ticket: 1 });
+    sim.answer();
+    sim.command(Command::ListAvailableRepos { ticket: 2 });
+    sim.respond(sim.in_flight[0].0, Err(GitHubError::Unauthorized));
+    assert_eq!(
+        sim.lists,
+        [
+            (1, Ok(AvailableRepos::default())),
+            (2, Err(GitHubError::Unauthorized))
+        ]
+    );
+    assert_eq!(sim.engine.snapshot(), &before);
+    sim.run_to(120);
+    assert_eq!(sim.times("pulls a"), [60, 120]);
+    assert_eq!(sim.times("available repos"), [0, 0]);
+    assert!(sim.notes.is_empty());
 }
 
 // Logs

@@ -16,6 +16,7 @@ impl DataSource for FakeGitHub {
                 Request::Pulls { .. } => Response::Pulls(Vec::new()),
                 Request::Runs { .. } => Response::Runs(Vec::new()),
                 Request::Jobs { .. } => Response::Jobs(Vec::new()),
+                Request::AvailableRepos => Response::AvailableRepos(Default::default()),
                 Request::Log { job_id, .. } => {
                     if job_id == 404 {
                         return Err(GitHubError::NotFound);
@@ -325,6 +326,117 @@ fn errors_have_the_shape_the_frontend_expects() {
         serde_json::json!({"code": "github", "reason": "rate_limited",
             "retry_at": "1970-01-01T00:00:00Z"})
     );
+}
+
+#[tokio::test]
+async fn add_repos_persists_only_new_repositories_in_order() {
+    let setup = Setup::new();
+    let app = setup.start();
+    app.add_repo("octo/one").unwrap();
+    app.add_repos(
+        ["ONE", "two", "TWO", "three"]
+            .map(|name| RepoId::new("octo", name))
+            .into(),
+    )
+    .unwrap();
+    let saved = setup.saved().repos;
+    assert_eq!(
+        saved,
+        ["one", "two", "three"].map(|name| RepoId::new("octo", name))
+    );
+    assert_eq!(saved[0].name, "one");
+    assert_eq!(saved[1].name, "two");
+    let state = wait(&app, |state| state.monitor.repos.len() == 3).await;
+    assert!(state
+        .monitor
+        .repos
+        .iter()
+        .map(|entry| &entry.repo)
+        .eq(&saved));
+}
+
+#[tokio::test]
+async fn add_repos_rejects_entire_invalid_selection() {
+    let setup = Setup::new();
+    let app = setup.start();
+    app.add_repo("octo/one").unwrap();
+    let before = std::fs::read(&setup.path).unwrap();
+    for bad in [
+        RepoId::new("bad/owner", "x"),
+        RepoId::new("octo", ".."),
+        RepoId::new("octo", "x".repeat(101)),
+    ] {
+        assert_eq!(
+            app.add_repos(vec![RepoId::new("octo", "two"), bad]),
+            Err(AppError::InvalidRepo)
+        );
+        assert_eq!(std::fs::read(&setup.path).unwrap(), before);
+        assert_eq!(app.lock().config.repos, [RepoId::new("octo", "one")]);
+    }
+}
+
+#[tokio::test]
+async fn available_repos_are_on_demand_and_leave_snapshot_unchanged() {
+    use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+    let server = MockServer::start().await;
+    Mock::given(path("/user"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"login":"octo"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let repo = serde_json::json!({
+        "owner": {"login": "octo"}, "name": "tools", "private": true, "archived": false
+    });
+    Mock::given(path("/user/repos"))
+        .respond_with(ResponseTemplate::new(200).set_body_json([repo]))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/user/repos"))
+        .respond_with(ResponseTemplate::new(429))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let setup = Setup::new();
+    struct FixedClock;
+    impl Clock for FixedClock {
+        fn now(&self) -> DateTime<Utc> {
+            DateTime::UNIX_EPOCH
+        }
+    }
+    let clock = Arc::new(FixedClock);
+    let (app, mut notifications) = App::start(
+        Arc::new(crate::GitHubClient::with_clock(&server.uri(), "", clock.clone()).unwrap()),
+        clock,
+        setup.tokens.clone(),
+        ConfigStore::open(&setup.path),
+    );
+    wait(&app, |state| !state.starting).await;
+    assert_eq!(
+        app.list_available_repos().await,
+        Err(GitHubError::Unauthorized.into())
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
+    app.set_token("secret".into()).await.unwrap();
+    wait(&app, signed_in).await;
+    let before = app.monitor.snapshot();
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    let list = app.list_available_repos().await.unwrap();
+    assert_eq!(list.repos[0].repo, RepoId::new("octo", "tools"));
+    assert_eq!(app.monitor.snapshot(), before);
+    assert!(notifications.try_recv().is_err());
+    assert!(!setup.path.exists());
+    let limited = app.list_available_repos().await.unwrap_err();
+    assert!(matches!(
+        limited,
+        AppError::GitHub {
+            reason: ErrorKind::RateLimited,
+            retry_at: Some(_)
+        }
+    ));
+    assert_eq!(app.list_available_repos().await, Err(limited));
+    assert_eq!(server.received_requests().await.unwrap().len(), 3);
 }
 
 mod machines;

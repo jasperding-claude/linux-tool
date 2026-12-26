@@ -14,6 +14,7 @@ const stop = vi.fn();
 
 beforeEach(() => {
   vi.resetAllMocks();
+  backend.listAvailableRepos.mockResolvedValue({ repos: [], truncated: false });
   backend.onAlertsChanged.mockResolvedValue(vi.fn());
   backend.getAlerts.mockResolvedValue([]);
   backend.onJobLinksChanged.mockResolvedValue(vi.fn());
@@ -400,5 +401,96 @@ describe('settings', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('钥匙串操作失败');
     await click('← 返回');
     expect(screen.getByRole('button', { name: '全部仓库' })).toBeInTheDocument();
+  });
+});
+
+describe('repository picker', () => {
+  const tools = { owner: 'Octo', name: 'Tools' };
+  const lib = { owner: 'Team', name: 'lib' };
+  const list = {
+    repos: [
+      { repo: tools, private: true },
+      { repo: lib, private: false },
+      { repo: { owner: 'OCTO', name: 'old' }, private: false },
+    ],
+    truncated: true,
+  };
+  const box = (name: RegExp) => screen.getByRole('checkbox', { name });
+
+  it('loads once, keeps manual entry usable and retries a failed request', async () => {
+    let fail!: (reason: unknown) => void;
+    backend.listAvailableRepos.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }))
+      .mockResolvedValueOnce(list);
+    backend.getState.mockResolvedValue(appState());
+    render(<App />, { reactStrictMode: true });
+    expect(await screen.findByText('可选择的仓库')).toBeVisible();
+    expect(screen.getByText('正在加载仓库…')).toBeVisible();
+    await userEvent.type(screen.getByLabelText('添加仓库'), 'octo/direct{Enter}');
+    expect(backend.addRepo).toHaveBeenCalledWith('octo/direct');
+    expect(backend.listAvailableRepos).toHaveBeenCalledTimes(1);
+    await act(async () => fail({ code: 'github', reason: 'network' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('无法连接 GitHub');
+    await click('重试');
+    expect(await screen.findByText('Octo/Tools')).toBeVisible();
+    expect(backend.listAvailableRepos).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('只显示最近更新的 300 个仓库，其他仓库请手动输入。')).toBeVisible();
+  });
+
+  it('locks watched repos and submits hidden selections again after failure', async () => {
+    backend.listAvailableRepos.mockResolvedValue(list);
+    backend.addRepos.mockRejectedValueOnce({ code: 'invalid_repo' }).mockResolvedValueOnce(undefined);
+    await show(appState([repo('old')]));
+    expect(backend.listAvailableRepos).not.toHaveBeenCalled();
+    await click('设置');
+    const filter = await screen.findByLabelText('筛选');
+    expect(box(/OCTO\/old 已添加/)).toBeChecked();
+    expect(box(/OCTO\/old/)).toBeDisabled();
+    expect(screen.getByRole('button', { name: '添加所选（0）' })).toBeDisabled();
+    await userEvent.click(box(/Octo\/Tools 私有/));
+    await userEvent.type(filter, 'AM/L');
+    expect(screen.queryByText('Octo/Tools')).toBeNull();
+    expect(screen.getByRole('button', { name: '添加所选（1）' })).toBeEnabled();
+    box(/Team\/lib/).focus();
+    await userEvent.keyboard(' ');
+    await click('添加所选（2）');
+    expect(backend.addRepos).toHaveBeenCalledWith([tools, lib]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('owner/repo');
+    await userEvent.clear(filter);
+    expect(box(/Octo\/Tools/)).toBeChecked();
+    expect(box(/Team\/lib/)).toBeChecked();
+    await click('添加所选（2）');
+    expect(backend.addRepos.mock.calls).toEqual([[[tools, lib]], [[tools, lib]]]);
+    expect(box(/Octo\/Tools/)).not.toBeChecked();
+    expect(box(/Team\/lib/)).not.toBeChecked();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await userEvent.type(filter, 'missing');
+    expect(screen.getByText('没有匹配的仓库。')).toBeVisible();
+    expect(backend.listAvailableRepos).toHaveBeenCalledTimes(1);
+  });
+
+  it('explains an empty list and ignores late results from the previous page', async () => {
+    let finish!: (value: typeof list) => void;
+    backend.listAvailableRepos.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    await show(appState());
+    await click('设置');
+    expect(await screen.findByText('没有找到可访问的仓库，请检查 Token 的仓库权限，或手动输入。')).toBeVisible();
+    await act(async () => finish(list));
+    expect(screen.queryByText('Octo/Tools')).toBeNull();
+  });
+
+  it('renders names as text and excludes newly watched selections', async () => {
+    const name = '<b>tools</b>';
+    backend.listAvailableRepos.mockResolvedValue({
+      repos: [{ repo: tools, private: false }, { repo: { owner: 'octo', name }, private: false }],
+      truncated: false,
+    });
+    await show(appState([repo('old')]));
+    await click('设置');
+    expect(await screen.findByText('octo/' + name)).toBeVisible();
+    await userEvent.click(box(/Octo\/Tools/));
+    act(() => push(appState([repo('old'), repo('tools')], { revision: 2 })));
+    expect(box(/Octo\/Tools/)).toBeDisabled();
+    expect(screen.getByRole('button', { name: '添加所选（0）' })).toBeDisabled();
   });
 });

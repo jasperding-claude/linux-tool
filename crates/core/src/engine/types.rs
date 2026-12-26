@@ -54,6 +54,24 @@ impl PartialEq for RepoId {
 
 impl Eq for RepoId {}
 
+/// A repository offered for monitoring.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AvailableRepo {
+    /// GitHub owner and name.
+    pub repo: RepoId,
+    /// Whether the repository is private.
+    pub private: bool,
+}
+
+/// The most recently pushed repositories visible to the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
+pub struct AvailableRepos {
+    /// Active repositories in GitHub order.
+    pub repos: Vec<AvailableRepo>,
+    /// GitHub offered another page beyond the limit.
+    pub truncated: bool,
+}
+
 /// An instruction from the user interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -78,6 +96,11 @@ pub enum Command {
     },
     /// Stops loading jobs for the open pull request.
     CloseDetail,
+    /// Lists repositories for the picker.
+    ListAvailableRepos {
+        /// Returned with the matching reply.
+        ticket: u64,
+    },
     /// Downloads the log of a completed job.
     FetchLog {
         /// Repository of the job.
@@ -96,6 +119,8 @@ pub struct RequestId(pub u64);
 /// A read from GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
+    /// Repositories visible to the user.
+    AvailableRepos,
     /// The authenticated user.
     User,
     /// Open pull requests.
@@ -138,6 +163,8 @@ pub struct JobLog {
 /// A successful answer to a [`Request`] of the same name.
 #[derive(Debug, Clone)]
 pub enum Response {
+    /// Repositories visible to the user.
+    AvailableRepos(AvailableRepos),
     /// The authenticated user.
     User(User),
     /// Open pull requests.
@@ -173,6 +200,13 @@ pub enum Effect {
     Notify(Notification),
     /// Publish new state.
     Publish(Snapshot),
+    /// Answer a repository list request.
+    DeliverRepos {
+        /// Ticket of the command.
+        ticket: u64,
+        /// Repositories or the reason they are unavailable.
+        result: Result<AvailableRepos, GitHubError>,
+    },
     /// Answer a [`Command::FetchLog`].
     DeliverLog {
         /// Ticket of the command.

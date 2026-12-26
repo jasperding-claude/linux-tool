@@ -1,12 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Alert, AppState, History, JobLink, MachineState, JobLog, RepoId, Settings } from './types';
+import type { Alert, AppState, AvailableRepos, History, JobLink, MachineState, JobLog, RepoId, Settings } from './types';
 
 export const appVersion = () => invoke<string>('app_version');
 export const getState = () => invoke<AppState>('get_state');
 export const setToken = (token: string) => invoke<void>('set_token', { token });
 export const clearToken = () => invoke<void>('clear_token');
 export const addRepo = (input: string) => invoke<void>('add_repo', { input });
+export const listAvailableRepos = () => invoke<AvailableRepos>('list_available_repos');
+export const addRepos = (repos: RepoId[]) => invoke<void>('add_repos', { repos });
 export const removeRepo = (repo: RepoId) => invoke<void>('remove_repo', { repo });
 export const updateSettings = (settings: Settings) => invoke<void>('update_settings', { settings });
 export const refresh = () => invoke<void>('refresh');
