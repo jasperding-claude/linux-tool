@@ -18,7 +18,7 @@ PR 监控和机器监控可以只用其中一项。
 2. 需要监控机器时，在每台 CI 机器上安装 agent：[docs/agent.md](docs/agent.md)
 
 ## 首次使用
-1. 打开应用，输入 GitHub Token，然后添加仓库（`owner/repo` 或 GitHub 链接）。
+1. 打开应用，输入 GitHub Token，然后从列表中勾选要监控的仓库，也可以手动输入（`owner/repo` 或 GitHub 链接）。
 2. 切换到「机器」页，添加 CI 机器的 SSH 目标。先在终端用 `ssh <目标>` 登录一次，确认主机指纹并且不需要输入密码。
 
 关闭窗口后应用留在菜单栏继续监控，从菜单栏图标选择「退出 PR Monitor」才会结束。退出后不会收到任何通知。
