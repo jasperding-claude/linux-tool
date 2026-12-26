@@ -38,6 +38,7 @@ enum Auth {
 
 /// Why a request was made, so that its result reaches the right place.
 enum Purpose {
+    OwnedRepos,
     AvailableRepos {
         ticket: u64,
     },
@@ -79,7 +80,7 @@ impl Purpose {
 
     fn repo(&self) -> Option<&RepoId> {
         match self {
-            Self::User | Self::AvailableRepos { .. } => None,
+            Self::OwnedRepos | Self::User | Self::AvailableRepos { .. } => None,
             Self::Pulls { repo }
             | Self::Runs { repo, .. }
             | Self::Jobs { repo, .. }
@@ -90,6 +91,7 @@ impl Purpose {
     fn request(&self) -> Request {
         match self {
             Self::User => Request::User,
+            Self::OwnedRepos => Request::OwnedRepos,
             Self::AvailableRepos { .. } => Request::AvailableRepos,
             Self::Pulls { repo } => Request::Pulls { repo: repo.clone() },
             Self::Runs { repo, sha, .. } => Request::Runs {
@@ -108,9 +110,30 @@ impl Purpose {
     }
 }
 
+struct DiscoveryPoll {
+    generation: u64,
+    due: Option<DateTime<Utc>>,
+    refresh_again: bool,
+    backoff: Option<Duration>,
+    error: Option<ErrorKind>,
+}
+
+impl DiscoveryPoll {
+    fn new(generation: u64, now: DateTime<Utc>) -> Self {
+        Self {
+            generation,
+            due: Some(now),
+            refresh_again: false,
+            backoff: None,
+            error: None,
+        }
+    }
+}
+
 /// Watches repositories on behalf of one user.
 pub struct Engine {
     auth: Auth,
+    discovery: Option<DiscoveryPoll>,
     only_mine: bool,
     repos: Vec<RepoState>,
     detail: Option<(RepoId, u64)>,
@@ -133,6 +156,7 @@ impl Engine {
     pub fn new() -> Self {
         Self {
             auth: Auth::Missing,
+            discovery: None,
             only_mine: false,
             repos: Vec::new(),
             detail: None,
@@ -144,6 +168,7 @@ impl Engine {
             snapshot: Snapshot {
                 revision: 0,
                 auth: AuthView::Missing,
+                auto_add_error: None,
                 only_mine: false,
                 overall: crate::Status::NoChecks,
                 rate_limited_until: None,
@@ -161,6 +186,12 @@ impl Engine {
     pub fn handle_command(&mut self, now: DateTime<Utc>, command: Command) -> Vec<Effect> {
         let mut effects = Vec::new();
         match command {
+            Command::SetAutoAdd(generation) => {
+                self.drop_requests(&mut effects, GitHubError::Cancelled, |purpose| {
+                    matches!(purpose, Purpose::OwnedRepos)
+                });
+                self.discovery = generation.map(|generation| DiscoveryPoll::new(generation, now));
+            }
             Command::SetToken(token) => {
                 self.start_over(now, &mut effects);
                 self.auth = Auth::Verifying {
@@ -195,7 +226,16 @@ impl Engine {
                     self.refresh_all(now);
                 }
             }
-            Command::Refresh => self.refresh_all(now),
+            Command::Refresh => {
+                self.refresh_all(now);
+                if let Some(poll) = &mut self.discovery {
+                    if poll.due.is_some() {
+                        poll.due = Some(now);
+                    } else {
+                        poll.refresh_again = true;
+                    }
+                }
+            }
             Command::OpenDetail { repo, number } => {
                 self.detail = Some((repo.clone(), number));
                 self.enqueue_jobs(&repo, number);
@@ -255,7 +295,12 @@ impl Engine {
         let due = match &self.auth {
             Auth::Missing | Auth::Invalid => None,
             Auth::Verifying { due, .. } => *due,
-            Auth::Valid { .. } => self.repos.iter().filter_map(RepoState::next_due).min(),
+            Auth::Valid { .. } => self
+                .repos
+                .iter()
+                .filter_map(RepoState::next_due)
+                .chain(self.discovery.as_ref().and_then(|poll| poll.due))
+                .min(),
         };
         match (due, self.paused_until) {
             (Some(due), Some(paused)) => Some(due.max(paused)),
@@ -271,6 +316,9 @@ impl Engine {
         }
         self.paused_until = None;
         self.quota = None;
+        if let Some(poll) = &mut self.discovery {
+            *poll = DiscoveryPoll::new(poll.generation, now);
+        }
     }
 
     fn refresh_all(&mut self, now: DateTime<Utc>) {
@@ -307,6 +355,11 @@ impl Engine {
                 let retry_at = (*retry_at).max(now + MIN_RATE_LIMIT_PAUSE);
                 let until = self.paused_until.map_or(retry_at, |at| at.max(retry_at));
                 purpose.fail_caller(GitHubError::RateLimited { retry_at: until }, effects);
+                if matches!(purpose, Purpose::OwnedRepos) {
+                    if let Some(poll) = &mut self.discovery {
+                        poll.error = Some(ErrorKind::RateLimited);
+                    }
+                }
                 self.pause(until, effects);
                 return;
             }
@@ -327,6 +380,30 @@ impl Engine {
         }
 
         match purpose {
+            Purpose::OwnedRepos => {
+                let result = expect(result, |response| match response {
+                    Response::OwnedRepos(repos) => Some(repos),
+                    _ => None,
+                });
+                let low_quota = self.low_quota(now);
+                if let Some(poll) = &mut self.discovery {
+                    let error = result.as_ref().err();
+                    poll.error = error.map(ErrorKind::from);
+                    let delay = repo::list_delay(low_quota, error, &mut poll.backoff);
+                    poll.due = Some(if std::mem::take(&mut poll.refresh_again) {
+                        now
+                    } else {
+                        now + delay
+                    });
+                    if let Ok(repos) = result {
+                        effects.push(Effect::Discovered(Discovery {
+                            generation: poll.generation,
+                            login: self.login(),
+                            repos,
+                        }));
+                    }
+                }
+            }
             Purpose::AvailableRepos { ticket } => {
                 let result = expect(result, |response| match response {
                     Response::AvailableRepos(repos) => Some(repos),
@@ -427,6 +504,10 @@ impl Engine {
     /// Stops all polling until the rate limit is lifted.
     fn pause(&mut self, until: DateTime<Utc>, effects: &mut Vec<Effect>) {
         self.paused_until = Some(until);
+        if let Some(poll) = &mut self.discovery {
+            poll.due = Some(until);
+            poll.refresh_again = false;
+        }
         self.drop_requests(
             effects,
             GitHubError::RateLimited { retry_at: until },
@@ -587,6 +668,13 @@ impl Engine {
         if !matches!(self.auth, Auth::Valid { .. }) {
             return;
         }
+        if let Some(poll) = &mut self.discovery {
+            if poll.due.is_some_and(|at| repo::is_due(now, at)) {
+                poll.due = None;
+                let id = self.new_id();
+                self.queue.push_back((id, Purpose::OwnedRepos));
+            }
+        }
         for index in 0..self.repos.len() {
             let Some(scope) = self.repos[index].start_if_due(now) else {
                 continue;
@@ -643,6 +731,7 @@ impl Engine {
                 Auth::Invalid => AuthView::Invalid,
             },
             only_mine: self.only_mine,
+            auto_add_error: self.discovery.as_ref().and_then(|poll| poll.error),
             overall: overall_status(&statuses),
             rate_limited_until: self.paused_until,
             repos,

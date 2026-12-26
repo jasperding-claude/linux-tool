@@ -17,6 +17,8 @@ const MAX_TOKEN_LENGTH: usize = 1024;
 /// Settings the user can change directly.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
+    /// Watch newly created personal repositories.
+    pub auto_add: bool,
     /// Whether to show only the user's own pull requests.
     pub only_mine: bool,
     /// Which notifications to show.
@@ -105,6 +107,7 @@ impl From<GitHubError> for AppError {
 }
 
 struct Inner {
+    generation: u64,
     store: ConfigStore,
     config: Config,
     state: AppState,
@@ -141,7 +144,7 @@ impl App {
         tokens: Arc<dyn TokenStore>,
         (store, config, config_problem): (ConfigStore, Config, Option<ConfigProblem>),
     ) -> (Self, mpsc::UnboundedReceiver<Notification>) {
-        let (monitor, notifications) = Monitor::start(source, clock);
+        let (mut monitor, notifications) = Monitor::start(source, clock);
         let handle = monitor.handle();
         handle.send(Command::SetOnlyMine(config.only_mine));
         for repo in &config.repos {
@@ -162,6 +165,7 @@ impl App {
             token_order: Arc::default(),
             states: watch::channel(Arc::new(state.clone())).0,
             inner: Arc::new(Mutex::new(Inner {
+                generation: 0,
                 store,
                 config,
                 state,
@@ -172,11 +176,15 @@ impl App {
             let app = app.clone();
             let mut snapshots = handle.subscribe();
             async move {
-                while snapshots.changed().await.is_ok() {
-                    app.change(|_| {});
+                loop {
+                    tokio::select! {
+                        changed = snapshots.changed() => {
+                            if changed.is_err() { break; }
+                            app.change(|_| {});
+                        }
+                        Some(check) = monitor.discoveries.recv() => app.discovered(check),
+                    }
                 }
-                // Keeps the monitor alive for as long as it is followed.
-                drop(monitor);
             }
         });
         tokio::spawn({
@@ -211,7 +219,7 @@ impl App {
         self.with_tokens(move |tokens| tokens.save(&stored))
             .await
             .map_err(|reason| AppError::TokenStore { reason })?;
-        self.monitor.send(Command::SetToken(token));
+        self.change_token(Command::SetToken(token));
         self.change(|inner| inner.state.token_problem = None);
         Ok(())
     }
@@ -220,7 +228,7 @@ impl App {
     pub async fn clear_token(&self) -> Result<(), AppError> {
         let _order = self.token_order.lock().await;
         // Stop using it even if it cannot be removed.
-        self.monitor.send(Command::ClearToken);
+        self.change_token(Command::ClearToken);
         self.with_tokens(|tokens| tokens.delete())
             .await
             .map_err(|reason| AppError::TokenStore { reason })?;
@@ -251,19 +259,50 @@ impl App {
         if !repos.iter().all(RepoId::is_valid) {
             return Err(AppError::InvalidRepo);
         }
-        self.change(|inner| {
-            let added: Vec<_> = repos
-                .into_iter()
-                .filter(|repo| inner.config.add_repo(repo.clone()))
-                .collect();
-            if !added.is_empty() {
-                inner.save();
-                for repo in added {
-                    self.monitor.send(Command::AddRepo(repo));
-                }
-            }
-        });
+        self.change(|inner| self.add_batch(inner, repos, false));
         Ok(())
+    }
+
+    fn add_batch(&self, inner: &mut Inner, repos: Vec<RepoId>, baseline_changed: bool) {
+        let added: Vec<_> = repos
+            .into_iter()
+            .filter(|repo| inner.config.add_repo(repo.clone()))
+            .collect();
+        if baseline_changed || !added.is_empty() {
+            inner.save();
+            for repo in added {
+                self.monitor.send(Command::AddRepo(repo));
+            }
+        }
+    }
+
+    // A completed request can still be waiting in the channel when the user changes settings.
+    fn configure_discovery(&self, inner: &mut Inner) {
+        inner.generation += 1;
+        self.monitor.send(Command::SetAutoAdd(
+            inner.config.auto_add.enabled.then_some(inner.generation),
+        ));
+    }
+
+    fn change_token(&self, command: Command) {
+        let mut inner = self.lock();
+        // Even an immediate login response must not start a check with the old generation.
+        self.monitor.send(Command::SetAutoAdd(None));
+        self.monitor.send(command);
+        self.configure_discovery(&mut inner);
+    }
+
+    fn discovered(&self, check: crate::Discovery) {
+        self.change(|inner| {
+            let saved = &mut inner.config.auto_add;
+            if !saved.enabled || inner.generation != check.generation {
+                return;
+            }
+            let (next, repos) = saved.check(&check.login, check.repos);
+            let changed = *saved != next;
+            *saved = next;
+            self.add_batch(inner, repos, changed);
+        });
     }
 
     /// Stops watching a repository.
@@ -281,6 +320,13 @@ impl App {
     /// Replaces the settings.
     pub fn update_settings(&self, settings: Settings) {
         self.change(|inner| {
+            if inner.config.auto_add.enabled != settings.auto_add {
+                inner.config.auto_add.enabled = settings.auto_add;
+                if settings.auto_add {
+                    inner.config.auto_add = crate::AutoAdd::default();
+                }
+                self.configure_discovery(inner);
+            }
             inner.config.only_mine = settings.only_mine;
             inner.config.notifications = settings.notifications;
             inner.config.alerts = settings.alerts.sanitized();
@@ -322,7 +368,7 @@ impl App {
         let _order = self.token_order.lock().await;
         let result = self.with_tokens(|tokens| tokens.load()).await;
         if let Ok(Some(token)) = &result {
-            self.monitor.send(Command::SetToken(token.clone()));
+            self.change_token(Command::SetToken(token.clone()));
             // Avoid showing "no token" for a moment.
             let _ = self
                 .monitor
@@ -375,6 +421,7 @@ impl Inner {
 
 fn settings_of(config: &Config) -> Settings {
     Settings {
+        auto_add: config.auto_add.enabled,
         only_mine: config.only_mine,
         notifications: config.notifications.clone(),
         alerts: config.alerts.clone(),

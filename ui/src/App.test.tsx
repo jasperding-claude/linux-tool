@@ -417,6 +417,49 @@ describe('repository picker', () => {
   };
   const box = (name: RegExp) => screen.getByRole('checkbox', { name });
 
+  it('reads and writes automatic monitoring and clears the check error on success', async () => {
+    const state = appState([repo('old')]);
+    state.settings.auto_add = false;
+    await show(state);
+    await click('设置');
+    const toggle = box(/自动监控我新建的仓库/);
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/All repositories/)).toBeVisible();
+    await userEvent.click(toggle);
+    const settings = { ...state.settings, auto_add: true };
+    expect(backend.updateSettings).toHaveBeenCalledWith(settings);
+    act(() => push({ ...state, revision: 2, settings, monitor: { ...state.monitor, auto_add_error: 'network' } }));
+    expect(toggle).toBeChecked();
+    expect(screen.getByRole('alert')).toHaveTextContent('无法连接 GitHub');
+    act(() => push({ ...state, revision: 3, settings }));
+    expect(screen.queryByText('无法连接 GitHub')).toBeNull();
+    await userEvent.click(toggle);
+    expect(backend.updateSettings).toHaveBeenLastCalledWith(state.settings);
+  });
+
+  it('selects and clears only filtered unwatched repositories', async () => {
+    backend.listAvailableRepos.mockResolvedValue(list);
+    await show(appState([repo('old')]));
+    await click('设置');
+    const filter = await screen.findByLabelText('筛选');
+    await userEvent.type(filter, 'octo');
+    await click('全选');
+    expect(box(/Tools/)).toBeChecked();
+    expect(box(/old/)).toBeDisabled();
+    expect(screen.getByRole('button', { name: '添加所选（1）' })).toBeEnabled();
+    await userEvent.clear(filter);
+    expect(box(/lib/)).not.toBeChecked();
+    await click('全选');
+    await userEvent.type(filter, 'octo');
+    await click('取消全选');
+    await userEvent.clear(filter);
+    expect(box(/Tools/)).not.toBeChecked();
+    expect(box(/old/)).toBeChecked();
+    expect(box(/lib/)).toBeChecked();
+    await click('添加所选（1）');
+    expect(backend.addRepos).toHaveBeenCalledWith([lib]);
+  });
+
   it('loads once, keeps manual entry usable and retries a failed request', async () => {
     let fail!: (reason: unknown) => void;
     backend.listAvailableRepos.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }))

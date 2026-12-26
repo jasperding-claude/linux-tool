@@ -4,6 +4,7 @@
 pub const APPLICATION_NAME: &str = "PR Monitor";
 
 mod app;
+mod auto_add;
 mod cache;
 mod client;
 mod config;
@@ -21,6 +22,7 @@ mod status;
 mod token_store;
 
 pub use app::*;
+pub use auto_add::*;
 pub use client::{Clock, GitHubClient, RateLimitInfo, SystemClock};
 pub use config::*;
 pub use engine::*;

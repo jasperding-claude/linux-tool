@@ -14,6 +14,8 @@ pub struct Snapshot {
     pub auth: AuthView,
     /// Whether only the user's own pull requests are shown.
     pub only_mine: bool,
+    /// Failure of the last automatic repository check.
+    pub auto_add_error: Option<ErrorKind>,
     /// Highest-priority status of all shown pull requests.
     pub overall: Status,
     /// Polling is paused until this instant.

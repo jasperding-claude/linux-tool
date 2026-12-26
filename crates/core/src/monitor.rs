@@ -35,6 +35,7 @@ impl DataSource for GitHubClient {
     fn fetch(&self, request: Request) -> BoxFuture<'_, Result<Response, GitHubError>> {
         Box::pin(async move {
             Ok(match request {
+                Request::OwnedRepos => Response::OwnedRepos(self.owned_repos().await?),
                 Request::AvailableRepos => {
                     Response::AvailableRepos(self.list_available_repos().await?)
                 }
@@ -121,6 +122,7 @@ impl MonitorHandle {
 
 /// A monitor running in the background.
 pub struct Monitor {
+    pub(crate) discoveries: mpsc::UnboundedReceiver<crate::Discovery>,
     handle: MonitorHandle,
     task: JoinHandle<()>,
 }
@@ -137,7 +139,9 @@ impl Monitor {
         let (messages, inbox) = mpsc::unbounded_channel();
         let (snapshots, snapshot) = watch::channel(Arc::new(engine.snapshot().clone()));
         let (notifications, notification) = mpsc::unbounded_channel();
+        let (discoveries, discovered) = mpsc::unbounded_channel();
         let driver = Driver {
+            discoveries,
             engine,
             source,
             clock,
@@ -150,6 +154,7 @@ impl Monitor {
             last_ticket: 0,
         };
         let monitor = Self {
+            discoveries: discovered,
             handle: MonitorHandle {
                 messages,
                 snapshots: snapshot,
@@ -172,6 +177,7 @@ impl Monitor {
 }
 
 struct Driver {
+    discoveries: mpsc::UnboundedSender<crate::Discovery>,
     engine: Engine,
     source: Arc<dyn DataSource>,
     clock: Arc<dyn Clock>,
@@ -256,6 +262,9 @@ impl Driver {
     fn perform(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
+                Effect::Discovered(check) => {
+                    let _ = self.discoveries.send(check);
+                }
                 Effect::UseToken(token) => self.source.use_token(token.as_ref()),
                 Effect::Send(id, request) => {
                     let source = Arc::clone(&self.source);

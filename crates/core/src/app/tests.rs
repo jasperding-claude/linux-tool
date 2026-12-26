@@ -16,6 +16,7 @@ impl DataSource for FakeGitHub {
                 Request::Pulls { .. } => Response::Pulls(Vec::new()),
                 Request::Runs { .. } => Response::Runs(Vec::new()),
                 Request::Jobs { .. } => Response::Jobs(Vec::new()),
+                Request::OwnedRepos => Response::OwnedRepos(vec![]),
                 Request::AvailableRepos => Response::AvailableRepos(Default::default()),
                 Request::Log { job_id, .. } => {
                     if job_id == 404 {
@@ -110,6 +111,7 @@ async fn everything_is_restored_after_a_restart() {
     wait(&app, signed_in).await;
     app.add_repo("https://github.com/octo/hello").unwrap();
     app.update_settings(Settings {
+        auto_add: true,
         only_mine: true,
         notifications: NotificationSettings {
             ci_started: false,
@@ -293,6 +295,7 @@ async fn unwanted_notifications_are_recognized_at_once() {
     };
     assert!(app.wants(&started));
     app.update_settings(Settings {
+        auto_add: true,
         only_mine: false,
         notifications: NotificationSettings {
             ci_started: false,
@@ -406,11 +409,14 @@ async fn available_repos_are_on_demand_and_leave_snapshot_unchanged() {
         }
     }
     let clock = Arc::new(FixedClock);
+    // Isolate picker traffic from the periodic check on the same endpoint.
+    let (store, mut config, problem) = ConfigStore::open(&setup.path);
+    config.auto_add.enabled = false;
     let (app, mut notifications) = App::start(
         Arc::new(crate::GitHubClient::with_clock(&server.uri(), "", clock.clone()).unwrap()),
         clock,
         setup.tokens.clone(),
-        ConfigStore::open(&setup.path),
+        (store, config, problem),
     );
     wait(&app, |state| !state.starting).await;
     assert_eq!(
@@ -439,4 +445,5 @@ async fn available_repos_are_on_demand_and_leave_snapshot_unchanged() {
     assert_eq!(server.received_requests().await.unwrap().len(), 3);
 }
 
+mod discovery;
 mod machines;

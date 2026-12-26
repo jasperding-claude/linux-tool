@@ -687,3 +687,45 @@ async fn available_repos_require_all_fields() {
         );
     }
 }
+
+#[tokio::test]
+async fn owned_repos_only_fetches_first_created_page_and_reuses_etag() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/user/repos"))
+        .and(header("if-none-match", "owned"))
+        .respond_with(ResponseTemplate::new(304))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut item = repository("octo", "tools", true, true);
+    item["created_at"] = "2000-01-01T01:00:00+01:00".into();
+    Mock::given(method("GET"))
+        .and(path("/user/repos"))
+        .and(query_param("affiliation", "owner"))
+        .and(query_param("sort", "created"))
+        .and(query_param("direction", "desc"))
+        .and(query_param("per_page", "100"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("link", "</second>; rel=\"next\"")
+                .insert_header("etag", "owned")
+                .set_body_json([item]),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = GitHubClient::new(&server.uri(), "secret").unwrap();
+    let page = client.owned_repos().await.unwrap();
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    assert_eq!(
+        page,
+        [crate::OwnedRepo {
+            repo: RepoId::new("octo", "tools"),
+            archived: true,
+            created_at: DateTime::from_timestamp(946684800, 0).unwrap(),
+        }]
+    );
+    assert_eq!(client.owned_repos().await.unwrap(), page);
+    assert_eq!(server.received_requests().await.unwrap().len(), 2);
+}

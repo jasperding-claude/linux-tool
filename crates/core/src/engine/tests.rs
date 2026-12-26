@@ -153,6 +153,7 @@ impl Sim {
     fn absorb(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
+                Effect::Discovered(_) => {}
                 Effect::UseToken(_) => {}
                 Effect::Send(id, request) => {
                     let text = match &request {
@@ -160,6 +161,7 @@ impl Sim {
                         Request::Pulls { repo } => format!("pulls {}", repo.name),
                         Request::Runs { sha, .. } => format!("runs {sha}"),
                         Request::Jobs { run_id, .. } => format!("jobs {run_id}"),
+                        Request::OwnedRepos => "owned repos".into(),
                         Request::AvailableRepos => "available repos".into(),
                         Request::Log { job_id, .. } => format!("log {job_id}"),
                     };
@@ -199,6 +201,7 @@ impl Sim {
                     .cloned()
                     .unwrap_or_else(|| Ok(vec![job(run_id * 10)]))?,
             ),
+            Request::OwnedRepos => Response::OwnedRepos(vec![]),
             Request::AvailableRepos => Response::AvailableRepos(Default::default()),
             Request::Log { job_id, .. } => Response::Log(JobLog {
                 text: format!("log {job_id}"),
@@ -1074,4 +1077,136 @@ fn snapshot_has_the_shape_the_frontend_expects() {
     let pr = &repo["prs"][0];
     assert_eq!(pr["head_sha"], "s1");
     assert_eq!(pr["runs"][0]["jobs"][0]["runner_name"], "ci-1");
+}
+
+#[test]
+fn discovery_polls_without_repos_and_honors_refresh_sleep_and_disable() {
+    let mut sim = Sim::new();
+    sim.command(Command::SetAutoAdd(Some(1)));
+    assert!(sim.sent.is_empty());
+    sim.start(&[]);
+    sim.run_to(61);
+    assert_eq!(sim.times("owned repos"), [0, 60]);
+    sim.command(Command::Refresh);
+    sim.command(Command::Refresh);
+    assert_eq!(sim.in_flight.len(), 1);
+    sim.answer();
+    sim.now = 1000;
+    let effects = sim.engine.tick(at(sim.now));
+    sim.absorb(effects);
+    sim.answer();
+    assert_eq!(sim.times("owned repos"), [0, 60, 61, 61, 1000]);
+    sim.command(Command::SetAutoAdd(None));
+    sim.command(Command::Refresh);
+    sim.run_to(2000);
+    assert_eq!(sim.engine.next_wakeup(), None);
+    assert_eq!(sim.times("owned repos").len(), 5);
+}
+
+#[test]
+fn discovery_errors_back_off_independently_and_clear_on_success() {
+    let mut sim = Sim::watching(vec![passed(1)]);
+    let status = sim.engine.snapshot().overall;
+    sim.command(Command::SetAutoAdd(Some(1)));
+    sim.respond(sim.in_flight[0].0, Err(GitHubError::Network));
+    assert_eq!(sim.engine.next_wakeup(), Some(at(10)));
+    sim.now = 10;
+    let effects = sim.engine.tick(at(10));
+    sim.absorb(effects);
+    sim.respond(sim.in_flight[0].0, Err(GitHubError::Network));
+    assert_eq!(sim.engine.next_wakeup(), Some(at(30)));
+    assert_eq!(
+        sim.engine.snapshot().auto_add_error,
+        Some(ErrorKind::Network)
+    );
+    assert_eq!(sim.engine.snapshot().repos[0].error, None);
+    assert_eq!(sim.engine.snapshot().overall, status);
+
+    assert!(sim.notes.is_empty());
+    sim.command(Command::Refresh);
+    sim.answer();
+    assert_eq!(sim.times("pulls a"), [10]);
+    assert_eq!(sim.engine.snapshot().auto_add_error, None);
+    sim.quota = Some(RateLimitInfo {
+        limit: Some(100),
+        remaining: Some(9),
+        reset: Some(at(500)),
+    });
+    sim.command(Command::Refresh);
+    sim.answer();
+    assert_eq!(sim.engine.next_wakeup(), Some(at(310)));
+}
+
+#[test]
+fn discovery_obeys_global_pause_and_invalid_token() {
+    let mut sim = Sim::new();
+    sim.start(&[]);
+    sim.command(Command::SetAutoAdd(Some(1)));
+    sim.respond(sim.in_flight[0].0, Err(limited(90)));
+    assert_eq!(
+        sim.engine.snapshot().auto_add_error,
+        Some(ErrorKind::RateLimited)
+    );
+    sim.command(Command::Refresh);
+    sim.run_to(89);
+    assert_eq!(sim.times("owned repos"), [0]);
+    sim.run_to(90);
+    assert_eq!(sim.times("owned repos"), [0, 90]);
+    sim.command(Command::Refresh);
+    sim.respond(sim.in_flight[0].0, Err(GitHubError::Unauthorized));
+    assert_eq!(sim.engine.snapshot().auth, AuthView::Invalid);
+    sim.command(Command::Refresh);
+    sim.run_to(500);
+    assert_eq!(sim.times("owned repos"), [0, 90, 90]);
+}
+
+#[test]
+fn discovery_discards_late_results_after_token_or_switch_changes() {
+    for command in [
+        Command::SetAutoAdd(None),
+        Command::SetToken(Token::new("next")),
+    ] {
+        let mut sim = Sim::new();
+        sim.start(&[]);
+        sim.command(Command::SetAutoAdd(Some(1)));
+        let id = sim.in_flight[0].0;
+        sim.command(command);
+        assert!(sim.cancelled.contains(&id));
+        sim.command(Command::SetAutoAdd(Some(2)));
+        sim.answer();
+        assert!(sim
+            .engine
+            .handle_response(at(1), id, Ok(Response::OwnedRepos(vec![])), None)
+            .is_empty());
+    }
+}
+
+#[test]
+fn failed_discovery_leaves_concurrent_pull_refresh_and_status_intact() {
+    let mut sim = Sim::watching(vec![failed(1)]);
+    let status = sim.engine.snapshot().overall;
+    sim.command(Command::SetAutoAdd(Some(1)));
+    sim.answer();
+    let mut updated = pull(1, "s1");
+    updated.title = "edited".into();
+    sim.set_pulls("a", vec![updated]);
+    sim.command(Command::Refresh);
+    let id = sim
+        .in_flight
+        .iter()
+        .find(|(_, request)| *request == Request::OwnedRepos)
+        .unwrap()
+        .0;
+    sim.respond(id, Err(GitHubError::Forbidden));
+    sim.answer();
+    let snapshot = sim.engine.snapshot();
+    assert_eq!(snapshot.auto_add_error, Some(ErrorKind::Forbidden));
+    assert_eq!(snapshot.repos[0].prs[0].title, "edited");
+    assert_eq!(snapshot.overall, status);
+    assert!(sim.notes.is_empty());
+    sim.run_to(299);
+    assert_eq!(sim.times("owned repos"), [0, 0]);
+    assert_eq!(sim.times("pulls a"), [0, 60, 120, 180, 240]);
+    sim.run_to(300);
+    assert_eq!(sim.times("owned repos"), [0, 0, 300]);
 }

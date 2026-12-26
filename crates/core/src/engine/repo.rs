@@ -148,8 +148,7 @@ impl RepoState {
         if self.round.is_some() {
             return None;
         }
-        // A plan too far ahead means that the clock was set back.
-        let due = |at: DateTime<Utc>| at <= now || at - now > MAX_INTERVAL;
+        let due = |at| is_due(now, at);
         let scope = if due(self.next_list) {
             Scope::Full
         } else if self.next_active.is_some_and(due) {
@@ -359,35 +358,17 @@ impl RepoState {
             Vec::new()
         };
 
-        let factor = if low_quota { LOW_QUOTA_FACTOR } else { 1 };
         self.error = round.error.as_ref().map(ErrorKind::from);
-        match &round.error {
-            None => {
-                self.backoff = None;
-                if round.scope == Scope::Full {
-                    self.next_list = now + LIST_INTERVAL * factor;
-                }
-                let active = self
-                    .prs
-                    .iter()
-                    .any(|pr| pr.visible(filter) && self.is_active(pr));
-                self.next_active = active.then(|| now + ACTIVE_INTERVAL * factor);
-            }
-            Some(error) => {
-                let delay = if is_denied(error) {
-                    self.backoff = None;
-                    DENIED_INTERVAL
-                } else {
-                    let delay = self
-                        .backoff
-                        .map_or(FIRST_BACKOFF, |last| (last * 2).min(MAX_BACKOFF));
-                    self.backoff = Some(delay);
-                    delay
-                };
-                self.next_list = now + delay;
-                self.next_active = None;
-            }
+        let delay = list_delay(low_quota, round.error.as_ref(), &mut self.backoff);
+        if round.scope == Scope::Full || round.error.is_some() {
+            self.next_list = now + delay;
         }
+        let active = round.error.is_none()
+            && self
+                .prs
+                .iter()
+                .any(|pr| pr.visible(filter) && self.is_active(pr));
+        self.next_active = active.then(|| now + ACTIVE_INTERVAL * quota_factor(low_quota));
         if std::mem::take(&mut self.refresh_again) {
             self.next_list = now;
         }
@@ -434,4 +415,34 @@ fn is_denied(error: &GitHubError) -> bool {
         error,
         GitHubError::Forbidden | GitHubError::NotFound | GitHubError::InvalidRepository
     )
+}
+
+pub(super) fn is_due(now: DateTime<Utc>, at: DateTime<Utc>) -> bool {
+    // A plan too far ahead means that the clock was set back.
+    at <= now || at - now > MAX_INTERVAL
+}
+
+fn quota_factor(low_quota: bool) -> i32 {
+    if low_quota {
+        LOW_QUOTA_FACTOR
+    } else {
+        1
+    }
+}
+
+pub(super) fn list_delay(
+    low_quota: bool,
+    error: Option<&GitHubError>,
+    backoff: &mut Option<Duration>,
+) -> Duration {
+    let previous = backoff.take();
+    match error {
+        None => LIST_INTERVAL * quota_factor(low_quota),
+        Some(error) if is_denied(error) => DENIED_INTERVAL,
+        Some(_) => {
+            let delay = previous.map_or(FIRST_BACKOFF, |last| (last * 2).min(MAX_BACKOFF));
+            *backoff = Some(delay);
+            delay
+        }
+    }
 }

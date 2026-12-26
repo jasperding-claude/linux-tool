@@ -132,3 +132,4 @@ button[aria-pressed=true] { color: var(--accent); border-color: currentColor; fo
 }
 
 .repo-choices { max-height: 16rem; overflow-y: auto; margin: .5rem 0; }
+label.field { align-items: center; margin-bottom: .5rem; }

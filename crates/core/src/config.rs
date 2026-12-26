@@ -36,6 +36,8 @@ pub(crate) fn valid_target(target: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Automatic monitoring of newly created repositories.
+    pub auto_add: crate::AutoAdd,
     /// SSH destinations in display order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub machines: Vec<Machine>,

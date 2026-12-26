@@ -300,6 +300,7 @@ mod tests {
             revision: 1,
             starting: false,
             monitor: Snapshot {
+                auto_add_error: None,
                 revision: 1,
                 auth,
                 only_mine: false,
@@ -313,6 +314,7 @@ mod tests {
                 }],
             },
             settings: Settings {
+                auto_add: true,
                 only_mine: false,
                 notifications: NotificationSettings::default(),
                 alerts: AlertSettings::default(),

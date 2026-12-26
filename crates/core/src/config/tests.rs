@@ -67,6 +67,7 @@ fn file_holds_only_known_fields() {
         json,
         serde_json::json!({
             "version": 1,
+            "auto_add": {"enabled": true, "login": null, "created_after": null},
             "repos": [{"owner": "octo", "name": "hello"}, {"owner": "octo", "name": "world"}],
             "alerts": {"disk_full": true, "disk_percent": 90, "memory_low": true, "runner_stopped": true, "offline": true},
             "only_mine": true,
@@ -238,4 +239,21 @@ fn settings_from_before_alerts_get_defaults_and_thresholds_are_limited() {
         assert!(expected.disk_full && expected.memory_low);
         assert!(expected.runner_stopped && expected.offline);
     }
+}
+
+#[test]
+fn old_config_enables_discovery_without_changing_other_settings() {
+    let (_directory, path) = setup();
+    fs::write(
+        &path,
+        r#"{"version":1,"only_mine":true,"notifications":{"ci_started":false},
+        "repos":[{"owner":"octo","name":"hello"},{"owner":"octo","name":"world"}]}"#,
+    )
+    .unwrap();
+    let (_, config, problem) = ConfigStore::open(path);
+    assert_eq!(problem, None);
+    assert!(config.auto_add.enabled);
+    assert_eq!(config.auto_add.login, None);
+    assert_eq!(config.auto_add.created_after, None);
+    assert_eq!(config, sample());
 }

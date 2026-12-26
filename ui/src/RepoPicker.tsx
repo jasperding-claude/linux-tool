@@ -56,6 +56,11 @@ function Choices({ list, watched }: { list: AvailableRepos; watched: Repo[] }) {
   const pending = list.repos.map(({ repo }) => repo)
     .filter((repo) => selected.includes(repoKey(repo)) && !added.has(repoKey(repo)));
   const visible = list.repos.filter(({ repo }) => repoKey(repo).includes(filter.trim().toLowerCase()));
+  const choices = visible.map(({ repo }) => repoKey(repo)).filter((key) => !added.has(key));
+  const allSelected = choices.length > 0 && choices.every((key) => selected.includes(key));
+  const toggleAll = () => setSelected(allSelected
+    ? selected.filter((key) => !choices.includes(key))
+    : [...new Set([...selected, ...choices])]);
   const submit = async () => {
     if (await run(() => api.addRepos(pending))) setSelected([]);
   };
@@ -65,6 +70,9 @@ function Choices({ list, watched }: { list: AvailableRepos; watched: Repo[] }) {
         筛选
         <input value={filter} onChange={(event) => setFilter(event.target.value)} />
       </label>
+      <button type="button" disabled={busy || !choices.length} onClick={toggleAll}>
+        {allSelected ? '取消全选' : '全选'}
+      </button>
       <div className="repo-choices">
         {visible.length === 0 && <p>没有匹配的仓库。</p>}
         {visible.map(({ repo, private: isPrivate }) => {

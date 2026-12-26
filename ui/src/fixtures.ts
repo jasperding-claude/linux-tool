@@ -25,10 +25,11 @@ export const appState = (repos: Repo[] = [], values: Partial<AppState> = {}): Ap
   starting: false,
   monitor: {
     revision: 1, auth: { state: 'valid', login: 'alice' }, only_mine: false, overall: 'no_checks',
-    rate_limited_until: null, repos,
+    auto_add_error: null, rate_limited_until: null, repos,
   },
   settings: {
     only_mine: false,
+    auto_add: true,
     notifications: { new_pr: true, ci_started: true, needs_attention: true, ci_failed: true, ci_passed: true },
     alerts: { disk_full: true, disk_percent: 90, memory_low: true, runner_stopped: true, offline: true },
   },

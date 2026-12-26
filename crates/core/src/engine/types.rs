@@ -75,6 +75,8 @@ pub struct AvailableRepos {
 /// An instruction from the user interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// Enables discovery for this settings generation, or disables it.
+    SetAutoAdd(Option<u64>),
     /// Uses a new token and starts over.
     SetToken(Token),
     /// Forgets the token and stops polling.
@@ -119,6 +121,8 @@ pub struct RequestId(pub u64);
 /// A read from GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
+    /// Recently created repositories owned by the user.
+    OwnedRepos,
     /// Repositories visible to the user.
     AvailableRepos,
     /// The authenticated user.
@@ -163,6 +167,8 @@ pub struct JobLog {
 /// A successful answer to a [`Request`] of the same name.
 #[derive(Debug, Clone)]
 pub enum Response {
+    /// Recently created repositories owned by the user.
+    OwnedRepos(Vec<crate::OwnedRepo>),
     /// Repositories visible to the user.
     AvailableRepos(AvailableRepos),
     /// The authenticated user.
@@ -187,9 +193,22 @@ pub struct Notification {
     pub event: NotificationEvent,
 }
 
+/// One successful discovery check for the application to persist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Discovery {
+    /// Identifies the token and switch state at the time of the check.
+    pub generation: u64,
+    /// Authenticated account.
+    pub login: String,
+    /// First page of owned repositories.
+    pub repos: Vec<crate::OwnedRepo>,
+}
+
 /// Something the driver must do on behalf of the engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
+    /// Pass a successful check to the application.
+    Discovered(Discovery),
     /// Use this token for later requests, or none at all.
     UseToken(Option<Token>),
     /// Send a request and report its result under the same ID.

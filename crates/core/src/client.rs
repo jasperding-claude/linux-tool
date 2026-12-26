@@ -385,6 +385,39 @@ impl GitHubClient {
         self.get(url).await
     }
 
+    /// Fetches the first page of repositories owned by the authenticated user.
+    pub async fn owned_repos(&self) -> Result<Vec<crate::OwnedRepo>, GitHubError> {
+        #[derive(serde::Deserialize)]
+        struct Repository {
+            owner: User,
+            name: String,
+            archived: bool,
+            created_at: DateTime<Utc>,
+        }
+
+        let mut url = self.append_segments(&["user"]);
+        append_path(&mut url, "repos");
+        url.query_pairs_mut()
+            .append_pair("affiliation", "owner")
+            .append_pair("sort", "created")
+            .append_pair("direction", "desc")
+            .append_pair("per_page", "100");
+        let page: Vec<Repository> = self.get(url).await?;
+        page.into_iter()
+            .map(|item| {
+                let repo = RepoId::new(item.owner.login, item.name);
+                if !repo.is_valid() {
+                    return Err(GitHubError::Decode);
+                }
+                Ok(crate::OwnedRepo {
+                    repo,
+                    archived: item.archived,
+                    created_at: item.created_at,
+                })
+            })
+            .collect()
+    }
+
     /// Lists up to three pages of unarchived repositories in push order.
     pub async fn list_available_repos(&self) -> Result<AvailableRepos, GitHubError> {
         #[derive(serde::Deserialize)]

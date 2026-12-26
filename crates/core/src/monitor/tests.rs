@@ -94,6 +94,7 @@ impl DataSource for FakeSource {
                 }
                 Request::Runs { .. } => Response::Runs(Vec::new()),
                 Request::Jobs { .. } => Response::Jobs(Vec::new()),
+                Request::OwnedRepos => Response::OwnedRepos(vec![]),
                 Request::AvailableRepos => Response::AvailableRepos(Default::default()),
                 Request::Log { job_id, .. } => Response::Log(JobLog {
                     text: format!("log {job_id}"),

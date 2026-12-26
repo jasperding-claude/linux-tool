@@ -91,7 +91,7 @@ export interface AlertSettings {
   offline: boolean;
 }
 
-export interface Settings { only_mine: boolean; notifications: NotificationSettings; alerts: AlertSettings }
+export interface Settings { auto_add: boolean; only_mine: boolean; notifications: NotificationSettings; alerts: AlertSettings }
 
 export type ConfigProblem =
   | { problem: 'damaged'; backup: string }
@@ -105,6 +105,7 @@ export interface AppState {
     revision: number;
     auth: Auth;
     only_mine: boolean;
+    auto_add_error: ErrorKind | null;
     overall: Status;
     rate_limited_until: string | null;
     repos: Repo[];

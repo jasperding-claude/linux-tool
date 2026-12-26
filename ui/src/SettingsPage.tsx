@@ -4,7 +4,7 @@ import { AlertOptions } from './Alerts';
 import { useAction } from './hooks';
 import { RepoPicker } from './RepoPicker';
 import { Notices } from './parts';
-import { repoKey, repoName } from './text';
+import { ERROR, repoKey, repoName } from './text';
 import { TokenForm, TokenHelp } from './TokenPage';
 import type { AppState, NotificationSettings } from './types';
 
@@ -33,6 +33,17 @@ export function SettingsPage({ state, login, onClose }: { state: AppState; login
 
       <section aria-labelledby="repos-title">
         <h2 id="repos-title">仓库</h2>
+        <label className="check">
+          <input
+            type="checkbox" checked={settings.auto_add}
+            onChange={(event) => void api.updateSettings({ ...settings, auto_add: event.target.checked })}
+          />
+          自动监控我新建的仓库
+        </label>
+        <p className="help">约 1 分钟内生效，只包含你自己名下的仓库。Token 需要能访问全部仓库（All repositories），否则新建的仓库可能不会出现。</p>
+        {settings.auto_add && monitor.auto_add_error && (
+          <p className="field-error" role="alert">{ERROR[monitor.auto_add_error]}</p>
+        )}
         <ul>
           {monitor.repos.map(({ repo }) => (
             <li key={repoKey(repo)}>
