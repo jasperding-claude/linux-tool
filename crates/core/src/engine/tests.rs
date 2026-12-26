@@ -39,6 +39,9 @@ fn run(id: u64, status: &str, conclusion: Option<&str>) -> WorkflowRun {
         event: None,
         status: Some(status.into()),
         conclusion: conclusion.map(Into::into),
+        display_title: None,
+        head_branch: None,
+        actor: None,
         head_sha: None,
         html_url: None,
         created_at: None,
@@ -87,6 +90,8 @@ struct Sim {
     in_flight: Vec<(RequestId, Request)>,
     /// Every request with the second at which it was sent.
     sent: Vec<(i64, String)>,
+    actions: Result<Vec<WorkflowRun>, GitHubError>,
+    action_notes: Vec<Notification>,
     notes: Vec<(i64, u64, NotificationKind)>,
     lists: Vec<(u64, Result<AvailableRepos, GitHubError>)>,
     logs: Vec<(u64, Result<JobLog, GitHubError>)>,
@@ -106,6 +111,8 @@ impl Sim {
             now: 0,
             in_flight: Vec::new(),
             sent: Vec::new(),
+            actions: Ok(vec![]),
+            action_notes: vec![],
             notes: Vec::new(),
             lists: Vec::new(),
             logs: Vec::new(),
@@ -159,6 +166,7 @@ impl Sim {
                     let text = match &request {
                         Request::User => "user".into(),
                         Request::Pulls { repo } => format!("pulls {}", repo.name),
+                        Request::Actions { repo } => format!("actions {}", repo.name),
                         Request::Runs { sha, .. } => format!("runs {sha}"),
                         Request::Jobs { run_id, .. } => format!("jobs {run_id}"),
                         Request::OwnedRepos => "owned repos".into(),
@@ -173,9 +181,9 @@ impl Sim {
                     self.in_flight.retain(|(other, _)| *other != id);
                     self.cancelled.push(id);
                 }
-                Effect::Notify(note) => {
-                    self.notes
-                        .push((self.now, note.event.number, note.event.kind));
+                Effect::Notify(note @ Notification::Action { .. }) => self.action_notes.push(note),
+                Effect::Notify(Notification::Pr { event, .. }) => {
+                    self.notes.push((self.now, event.number, event.kind));
                 }
                 Effect::Publish(snapshot) => self.published.push(snapshot),
                 Effect::DeliverRepos { ticket, result } => self.lists.push((ticket, result)),
@@ -192,6 +200,7 @@ impl Sim {
             Request::Pulls { repo } => {
                 Response::Pulls(self.pulls.get(&repo.name).cloned().unwrap_or(Ok(vec![]))?)
             }
+            Request::Actions { .. } => Response::Actions(self.actions.clone()?),
             Request::Runs { sha, .. } => {
                 Response::Runs(self.runs.get(sha).cloned().unwrap_or(Ok(vec![]))?)
             }
@@ -297,7 +306,7 @@ fn polling_starts_after_the_token_is_verified() {
         AuthView::Verifying { error: None }
     );
     sim.answer();
-    assert_eq!(sim.sent_now(), ["user", "pulls a"]);
+    assert_eq!(sim.sent_now(), ["user", "pulls a", "actions a"]);
     assert_eq!(
         sim.engine.snapshot().auth,
         AuthView::Valid {
@@ -342,7 +351,10 @@ fn unauthorized_stops_everything_until_a_new_token() {
     sim.set_pulls("a", vec![pull(1, "s1")]);
     sim.command(Command::SetToken(Token::new("new")));
     sim.answer();
-    assert_eq!(sim.sent_now(), ["user", "pulls a", "runs s1", "jobs 1"]);
+    assert_eq!(
+        sim.sent_now(),
+        ["user", "pulls a", "actions a", "runs s1", "jobs 1"]
+    );
 }
 
 #[test]
@@ -469,7 +481,7 @@ fn clock_set_back_does_not_stall_polling() {
     sim.now = -36_000;
     let effects = sim.engine.tick(at(-36_000));
     sim.absorb(effects);
-    assert_eq!(sim.sent_now(), ["pulls a"]);
+    assert_eq!(sim.sent_now(), ["pulls a", "actions a"]);
 }
 
 #[test]
@@ -512,7 +524,7 @@ fn manual_refresh_runs_immediately() {
     sim.now = 5;
     sim.command(Command::Refresh);
     sim.answer();
-    assert_eq!(sim.sent_now(), ["pulls a", "runs s1"]);
+    assert_eq!(sim.sent_now(), ["pulls a", "actions a", "runs s1"]);
     assert_eq!(sim.engine.next_wakeup(), Some(at(65)));
 }
 
@@ -522,12 +534,22 @@ fn refreshes_requested_during_a_refresh_are_merged() {
     for _ in 0..3 {
         sim.command(Command::Refresh);
     }
-    assert_eq!(sim.sent_now(), ["pulls a"]);
+    assert_eq!(sim.sent_now(), ["pulls a", "actions a"]);
     sim.answer();
     let effects = sim.engine.tick(at(0));
     sim.absorb(effects);
     sim.answer();
-    assert_eq!(sim.sent_now(), ["pulls a", "runs s1", "pulls a", "runs s1"]);
+    assert_eq!(
+        sim.sent_now(),
+        [
+            "pulls a",
+            "actions a",
+            "runs s1",
+            "pulls a",
+            "actions a",
+            "runs s1"
+        ]
+    );
     assert_eq!(sim.engine.next_wakeup(), Some(at(60)));
 }
 
@@ -542,7 +564,7 @@ fn at_most_four_requests_are_in_flight() {
     assert_eq!(sim.in_flight.len(), 4);
     assert_eq!(
         sim.sent_now(),
-        ["user", "pulls a", "pulls b", "pulls c", "pulls d"]
+        ["user", "pulls a", "actions a", "pulls b", "actions b"]
     );
 
     // Commands still work while every slot is taken.
@@ -570,9 +592,14 @@ fn removing_a_repository_cancels_its_requests() {
         sim.command(Command::AddRepo(repo(name)));
     }
     let removed = sim.in_flight[0].0;
+    let action = sim.in_flight[1].0;
     sim.command(Command::RemoveRepo(RepoId::new("ACME", "A")));
-    assert_eq!(sim.cancelled, [removed]);
-    assert_eq!(sim.sent.last().unwrap().1, "pulls e", "the slot is reused");
+    assert_eq!(sim.cancelled, [removed, action]);
+    assert_eq!(
+        sim.sent_now()[5..],
+        ["pulls c", "actions c"],
+        "both slots are reused"
+    );
     sim.respond(removed, Ok(Response::Pulls(vec![pull(1, "s1")])));
     sim.answer();
     assert_eq!(sim.engine.snapshot().repos.len(), 4);
@@ -783,7 +810,7 @@ fn opening_a_pull_request_loads_its_finished_jobs_once() {
     let mut sim = Sim::watching(vec![passed(1)]);
     let open = Command::OpenDetail {
         repo: repo("a"),
-        number: 1,
+        target: DetailTarget::Pr(1),
     };
     sim.command(open.clone());
     sim.command(open.clone());
@@ -1209,4 +1236,198 @@ fn failed_discovery_leaves_concurrent_pull_refresh_and_status_intact() {
     assert_eq!(sim.times("pulls a"), [0, 60, 120, 180, 240]);
     sim.run_to(300);
     assert_eq!(sim.times("owned repos"), [0, 0, 300]);
+}
+
+#[test]
+fn actions_poll_only_moving_work_between_full_refreshes() {
+    let mut sim = Sim::new();
+    sim.set_pulls("a", vec![pull(1, "moving"), pull(2, "idle")]);
+    sim.set_runs("moving", vec![running(1)]);
+    sim.set_runs("idle", vec![passed(2)]);
+    sim.actions = Ok(vec![running(3), passed(4)]);
+    sim.start(&["a"]);
+    assert_eq!(
+        sim.sent_now(),
+        [
+            "user",
+            "pulls a",
+            "actions a",
+            "runs moving",
+            "runs idle",
+            "jobs 3",
+            "jobs 1"
+        ]
+    );
+    sim.sent.clear();
+    sim.set_runs("moving", vec![failed(1)]);
+    sim.run_to(10);
+    assert_eq!(
+        sim.sent_now(),
+        ["runs moving", "actions a", "jobs 1", "jobs 3"]
+    );
+    sim.sent.clear();
+    sim.actions = Ok(vec![failed(3)]);
+    sim.run_to(59);
+    assert_eq!(sim.sent_now(), ["actions a", "jobs 3"]);
+    assert_eq!(sim.engine.next_wakeup(), Some(at(60)));
+    sim.run_to(120);
+    assert_eq!(sim.times("actions a"), [20, 60, 120]);
+    assert_eq!(sim.times("pulls a"), [60, 120]);
+}
+
+#[test]
+fn actions_failure_keeps_data_and_pr_schedule_and_recovers_on_full_refresh() {
+    let mut sim = Sim::watching(vec![running(1)]);
+    sim.actions = Ok(vec![running(2)]);
+    sim.command(Command::Refresh);
+    sim.answer();
+    let old = sim.repo_view(0).actions.clone();
+    sim.actions = Err(GitHubError::Forbidden);
+    sim.run_to(50);
+    assert_eq!(sim.times("actions a"), [0, 10]);
+    assert_eq!(sim.times("runs s1"), [0, 10, 20, 30, 40, 50]);
+    assert_eq!(sim.repo_view(0).actions, old);
+    assert_eq!(sim.repo_view(0).actions_error, Some(ErrorKind::Forbidden));
+    assert_eq!(sim.repo_view(0).error, None);
+    assert_eq!(sim.pr().error, None);
+    sim.actions = Ok(vec![failed(2)]);
+    sim.run_to(60);
+    assert_eq!(sim.repo_view(0).actions_error, None);
+    assert_eq!(sim.action_notes.len(), 1);
+    sim.actions = Err(GitHubError::Network);
+    sim.run_to(120);
+    sim.actions = Ok(vec![failed(2)]);
+    sim.run_to(180);
+    assert_eq!(sim.action_notes.len(), 1);
+}
+
+#[test]
+fn actions_respect_global_pause_invalid_token_and_low_quota() {
+    let mut sim = Sim::new();
+    sim.actions = Err(limited(100));
+    sim.start(&["a"]);
+    sim.command(Command::Refresh);
+    assert_eq!(sim.engine.snapshot().rate_limited_until, Some(at(100)));
+    sim.actions = Ok(vec![running(1)]);
+    sim.quota = Some(RateLimitInfo {
+        limit: Some(100),
+        remaining: Some(1),
+        reset: Some(at(500)),
+    });
+    sim.run_to(149);
+    assert_eq!(sim.times("actions a"), [0, 100]);
+    sim.actions = Err(GitHubError::Unauthorized);
+    sim.run_to(900);
+    assert_eq!(sim.times("actions a"), [0, 100, 150]);
+    assert_eq!(sim.engine.snapshot().auth, AuthView::Invalid);
+}
+
+#[test]
+fn shared_attempt_fetches_once_even_when_jobs_arrive_before_pr_runs() {
+    let mut sim = Sim::new();
+    sim.set_pulls("a", vec![pull(1, "s")]);
+    sim.set_runs("s", vec![running(3)]);
+    sim.actions = Ok(vec![running(3)]);
+    sim.command(Command::AddRepo(repo("a")));
+    sim.command(Command::SetToken(Token::new("secret")));
+    sim.answer_one();
+    let actions = sim.in_flight[1].clone();
+    sim.respond(actions.0, sim.reply(&actions.1));
+    let jobs = sim.in_flight[1].clone();
+    sim.respond(jobs.0, sim.reply(&jobs.1));
+    sim.answer();
+    assert_eq!(sim.times("jobs 3"), [0]);
+    assert!(sim.pr().runs[0].jobs.is_some());
+    assert_eq!(sim.repo_view(0).actions, sim.pr().runs);
+    let mut retry = passed(3);
+    retry.run_attempt = Some(2);
+    sim.set_runs("s", vec![retry.clone()]);
+    sim.actions = Ok(vec![retry, passed(4)]);
+    sim.run_to(10);
+    assert_eq!(sim.pr().runs[0].jobs, None);
+    assert_eq!(sim.repo_view(0).actions[0].jobs, None);
+    sim.command(Command::OpenDetail {
+        repo: repo("a"),
+        target: DetailTarget::Action(3),
+    });
+    sim.answer();
+    assert!(sim.repo_view(0).actions[0].jobs.is_some());
+    assert_eq!(sim.repo_view(0).actions[0], sim.pr().runs[0]);
+    sim.command(Command::OpenDetail {
+        repo: repo("a"),
+        target: DetailTarget::Pr(1),
+    });
+    sim.answer();
+    sim.run_to(120);
+    assert_eq!(sim.times("jobs 3"), [0, 10]);
+    assert!(sim.times("jobs 4").is_empty());
+}
+
+#[test]
+fn hidden_heads_suppress_notifications_but_actions_never_affect_overall() {
+    let mut sim = Sim::new();
+    sim.command(Command::SetOnlyMine(true));
+    sim.start(&["a"]);
+    let mut hidden = pull(2, "hidden");
+    hidden.user = None;
+    sim.set_pulls("a", vec![hidden, pull(1, "visible")]);
+    sim.set_runs("visible", vec![passed(5)]);
+    let mut push = failed(3);
+    push.head_sha = Some("hidden".into());
+    sim.actions = Ok(vec![push, failed(4)]);
+    sim.run_to(60);
+    assert_eq!(sim.repo_view(0).actions.len(), 2);
+    assert_eq!(sim.action_notes.len(), 1);
+    assert_eq!(sim.engine.snapshot().overall, Status::Passed);
+}
+
+#[test]
+fn actions_keep_polling_without_clearing_pr_backoff() {
+    let mut sim = Sim::new();
+    sim.actions = Ok(vec![running(3)]);
+    sim.pulls.insert("a".into(), Err(GitHubError::Forbidden));
+    sim.start(&["a"]);
+    sim.run_to(20);
+    assert_eq!(sim.times("actions a"), [0, 10, 20]);
+    assert_eq!(sim.repo_view(0).error, Some(ErrorKind::Forbidden));
+    sim.actions = Ok(vec![failed(3)]);
+    sim.run_to(30);
+    assert_eq!(sim.engine.next_wakeup(), Some(at(300)));
+    assert!(sim.action_notes.is_empty());
+    sim.set_pulls("a", vec![]);
+    sim.run_to(300);
+    assert_eq!(sim.times("pulls a"), [0, 300]);
+    assert_eq!(sim.repo_view(0).error, None);
+    assert_eq!(sim.action_notes.len(), 1);
+}
+
+#[test]
+fn action_jobs_recover_independently_and_live_details_reuse_the_cache() {
+    let mut sim = Sim::new();
+    let action = serde_json::from_value(serde_json::json!({
+        "id": 7, "status": "in_progress", "actor": {"login":"alice"}, "head_branch":"main",
+        "display_title":"release", "run_number":15, "run_attempt":2
+    }))
+    .unwrap();
+    sim.actions = Ok(vec![action]);
+    sim.jobs.insert(7, Err(GitHubError::Forbidden));
+    sim.start(&["a"]);
+    let view = &sim.repo_view(0).actions[0];
+    assert_eq!(view.jobs_error, Some(ErrorKind::Forbidden));
+    assert_eq!(view.actor.as_deref(), Some("alice"));
+    assert_eq!(view.run_number, Some(15));
+    assert_eq!(view.display_title.as_deref(), Some("release"));
+    assert_eq!(view.head_branch.as_deref(), Some("main"));
+    assert_eq!(sim.repo_view(0).error, None);
+    sim.jobs.insert(7, Ok(vec![job(70)]));
+    sim.run_to(10);
+    assert_eq!(sim.repo_view(0).actions[0].jobs_error, None);
+    sim.command(Command::OpenDetail {
+        repo: repo("a"),
+        target: DetailTarget::Action(7),
+    });
+    sim.answer();
+    sim.run_to(20);
+    assert_eq!(sim.times("jobs 7"), [0, 10, 20]);
+    assert_eq!(sim.times("pulls a"), [0]);
 }

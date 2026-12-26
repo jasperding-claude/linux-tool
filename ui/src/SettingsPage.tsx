@@ -14,6 +14,8 @@ const NOTIFICATIONS: [keyof NotificationSettings, string][] = [
   ['needs_attention', 'CI 需要处理'],
   ['ci_failed', 'CI 失败'],
   ['ci_passed', 'CI 通过'],
+  ['action_failed', 'Action 失败'],
+  ['action_passed', 'Action 通过'],
 ];
 
 export function SettingsPage({ state, login, onClose }: { state: AppState; login: string; onClose: () => void }) {

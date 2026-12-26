@@ -62,10 +62,14 @@ pub fn refresh(app: State<'_, App>) {
     app.refresh();
 }
 
-/// Without a pull request, closes the open one.
+/// Without a target, closes the detail view.
 #[tauri::command]
-pub fn open_pr_detail(app: State<'_, App>, repo: Option<RepoId>, number: Option<u64>) {
-    app.open_detail(repo.zip(number));
+pub fn open_detail(
+    app: State<'_, App>,
+    repo: Option<RepoId>,
+    target: Option<pr_monitor_core::DetailTarget>,
+) {
+    app.open_detail(repo.zip(target));
 }
 
 #[tauri::command]

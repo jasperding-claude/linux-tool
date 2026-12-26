@@ -92,6 +92,7 @@ impl DataSource for FakeSource {
                     assert!(!self.crash_on_pulls, "simulated crash");
                     Response::Pulls(Vec::new())
                 }
+                Request::Actions { .. } => Response::Actions(vec![]),
                 Request::Runs { .. } => Response::Runs(Vec::new()),
                 Request::Jobs { .. } => Response::Jobs(Vec::new()),
                 Request::OwnedRepos => Response::OwnedRepos(vec![]),
@@ -161,7 +162,7 @@ async fn cancelling_aborts_the_request_itself() {
     let source = Arc::new(FakeSource::new(false));
     let monitor = start(&source, 1);
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!(source.alive.load(Ordering::SeqCst), 1);
+    assert_eq!(source.alive.load(Ordering::SeqCst), 2);
     monitor.handle().send(Command::RemoveRepo(repo(0)));
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(source.alive.load(Ordering::SeqCst), 0);
@@ -312,9 +313,12 @@ async fn works_end_to_end_with_the_github_client() {
     .await;
     handle.send(Command::Refresh);
     let notification = notifications.recv().await.unwrap();
-    assert_eq!(notification.event.kind, NotificationKind::CiFailed);
-    assert_eq!(notification.event.number, 7);
-    assert_eq!(notification.repo, RepoId::new("acme", "app"));
+    let Notification::Pr { event, repo } = notification else {
+        panic!()
+    };
+    assert_eq!(event.kind, NotificationKind::CiFailed);
+    assert_eq!(event.number, 7);
+    assert_eq!(repo, RepoId::new("acme", "app"));
     monitor.stop().await;
 }
 

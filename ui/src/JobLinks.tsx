@@ -4,7 +4,7 @@ import { repoKey, repoName } from './text';
 import type { Alert, AppState, Job, JobLink, RepoId } from './types';
 
 /** Direct links preserve their source page until Back. */
-export type Page = { view: 'pr'; target?: JobLink } | { view: 'machine'; id?: string };
+export type Page = { view: 'pr' | 'actions'; target?: JobLink } | { view: 'machine'; id?: string };
 
 interface Navigation {
   fleet: ReturnType<typeof useMachines>;
@@ -12,6 +12,7 @@ interface Navigation {
   alerts: Alert[];
   state: AppState;
   page: Page;
+  previous?: Page['view'];
   open: (page: Page, source: HTMLElement) => void;
   back?: () => void;
 }
@@ -52,12 +53,17 @@ export function RunningJob({ id, directory }: { id: string; directory: string })
   const { links, state, open } = useNavigation();
   const link = links.find((l) => l.kind === 'matched' && l.reverse && l.machine_id === id && l.directory === directory);
   if (link?.kind !== 'matched') return null;
-  const pr = state.monitor.repos.find((r) => repoKey(r.repo) === repoKey(link.repo))?.prs.find((p) => p.number === link.number);
-  const job = pr?.runs.flatMap((r) => r.jobs ?? []).find((j) => j.id === link.job_id);
+  const repo = state.monitor.repos.find((r) => repoKey(r.repo) === repoKey(link.repo));
+  const { target } = link;
+  const runs = 'pr' in target
+    ? repo?.prs.find((pr) => pr.number === target.pr)?.runs
+    : repo?.actions.filter((run) => run.id === target.action);
+  const job = runs?.flatMap((run) => run.jobs ?? []).find((j) => j.id === link.job_id);
   if (!job) return null;
+  const label = 'pr' in target ? `#${target.pr}` : `Actions #${runs?.[0]?.run_number ?? target.action}`;
   return (
-    <button onClick={(e) => open({ view: 'pr', target: link }, e.currentTarget)}>
-      {repoName(link.repo)} #{link.number} · {job.name ?? '未命名 job'}{link.stale && ' · 数据已过期'}
+    <button onClick={(e) => open({ view: 'pr' in target ? 'pr' : 'actions', target: link }, e.currentTarget)}>
+      {repoName(link.repo)} {label} · {job.name ?? '未命名 job'}{link.stale && ' · 数据已过期'}
     </button>
   );
 }

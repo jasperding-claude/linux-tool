@@ -34,6 +34,10 @@ export interface Job {
 }
 
 export interface Run {
+  display_title: string | null;
+  head_branch: string | null;
+  actor: string | null;
+  run_number: number | null;
   id: number;
   name: string | null;
   event: string | null;
@@ -67,6 +71,9 @@ export interface Repo {
   loaded: boolean;
   error: ErrorKind | null;
   prs: PullRequest[];
+  actions: Run[];
+  actions_loaded: boolean;
+  actions_error: ErrorKind | null;
 }
 
 export type Auth =
@@ -81,6 +88,8 @@ export interface NotificationSettings {
   needs_attention: boolean;
   ci_failed: boolean;
   ci_passed: boolean;
+  action_passed: boolean;
+  action_failed: boolean;
 }
 
 export interface AlertSettings {
@@ -216,7 +225,8 @@ export interface History {
   }[];
 }
 
-export type JobLink = { repo: RepoId; number: number; job_id: number } & (
+export type DetailTarget = { pr: number } | { action: number };
+export type JobLink = { repo: RepoId; target: DetailTarget; job_id: number } & (
   | { kind: 'ambiguous'; count: number }
   | { kind: 'matched'; machine_id: string; directory: string; stale: boolean; reverse: boolean }
 );

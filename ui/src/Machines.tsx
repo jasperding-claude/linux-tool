@@ -11,7 +11,7 @@ import type { AppState, MachineState, RunnerSample } from './types';
 
 /** Machine monitoring is available without GitHub authentication. */
 export function Machines({ state }: { state: AppState }) {
-  const { fleet: { loading, failed, machines }, page, back } = useNavigation();
+  const { fleet: { loading, failed, machines }, page, previous, back } = useNavigation();
   const [selected, setSelected] = useState<string | null>(page.view === 'machine' ? page.id ?? null : null);
   const [editing, setEditing] = useState(false);
   const now = useNow(machines.some((m) => m.stale || m.id === selected));
@@ -25,7 +25,7 @@ export function Machines({ state }: { state: AppState }) {
   return (
     <main className="machines">
       <Notices state={state} />
-      {back && !editing && <button onClick={back}>← 返回 PR</button>}
+      {back && !editing && <button onClick={back}>← 返回 {previous === 'actions' ? 'Actions' : 'PR'}</button>}
       {editing ? <MachineForm machine={machine} onClose={open} />
         : machine ? (
           <MachineDetail key={machine.id} machine={machine} now={now}

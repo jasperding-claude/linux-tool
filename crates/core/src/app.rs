@@ -337,10 +337,12 @@ impl App {
 
     /// Whether the user wants to see this notification.
     pub fn wants(&self, notification: &Notification) -> bool {
-        self.lock()
-            .config
-            .notifications
-            .allows(notification.event.kind)
+        let settings = &self.lock().config.notifications;
+        match notification {
+            Notification::Pr { event, .. } => settings.allows(event.kind),
+            Notification::Action { passed: true, .. } => settings.action_passed,
+            Notification::Action { passed: false, .. } => settings.action_failed,
+        }
     }
 
     /// Refreshes everything now, unless rate limited.
@@ -348,10 +350,10 @@ impl App {
         self.monitor.send(Command::Refresh);
     }
 
-    /// Keeps the jobs of this pull request loaded, or of none.
-    pub fn open_detail(&self, target: Option<(RepoId, u64)>) {
+    /// Keeps the jobs of this detail view loaded, or of none.
+    pub fn open_detail(&self, target: Option<(RepoId, crate::DetailTarget)>) {
         self.monitor.send(match target {
-            Some((repo, number)) => Command::OpenDetail { repo, number },
+            Some((repo, target)) => Command::OpenDetail { repo, target },
             None => Command::CloseDetail,
         });
     }

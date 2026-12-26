@@ -72,6 +72,16 @@ pub struct AvailableRepos {
     pub truncated: bool,
 }
 
+/// Destination for both job links and detail requests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetailTarget {
+    /// Pull request number.
+    Pr(u64),
+    /// Workflow run ID.
+    Action(u64),
+}
+
 /// An instruction from the user interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -89,14 +99,14 @@ pub enum Command {
     SetOnlyMine(bool),
     /// Refreshes every repository now, unless rate limited.
     Refresh,
-    /// Keeps the jobs of one pull request loaded. Replaces the previous one.
+    /// Keeps jobs loaded for one detail view. Replaces the previous one.
     OpenDetail {
-        /// Repository of the pull request.
+        /// Repository containing the target.
         repo: RepoId,
-        /// Pull request number.
-        number: u64,
+        /// Selected detail.
+        target: DetailTarget,
     },
-    /// Stops loading jobs for the open pull request.
+    /// Stops loading jobs for the open detail.
     CloseDetail,
     /// Lists repositories for the picker.
     ListAvailableRepos {
@@ -129,6 +139,11 @@ pub enum Request {
     User,
     /// Open pull requests.
     Pulls {
+        /// Repository to read.
+        repo: RepoId,
+    },
+    /// Latest runs of a repository.
+    Actions {
         /// Repository to read.
         repo: RepoId,
     },
@@ -177,6 +192,8 @@ pub enum Response {
     Pulls(Vec<PullRequest>),
     /// Workflow runs of a commit.
     Runs(Vec<WorkflowRun>),
+    /// Latest runs of a repository.
+    Actions(Vec<WorkflowRun>),
     /// Jobs of a workflow run.
     Jobs(Vec<Job>),
     /// The log of a job.
@@ -185,12 +202,23 @@ pub enum Response {
 
 /// A notification together with the repository it belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Notification {
-    /// Repository of the pull request.
-    pub repo: RepoId,
-    /// What to announce.
-    #[serde(flatten)]
-    pub event: NotificationEvent,
+pub enum Notification {
+    /// A pull request changed.
+    Pr {
+        /// Owning repository.
+        repo: RepoId,
+        /// Change to announce.
+        event: NotificationEvent,
+    },
+    /// A workflow outside a PR completed.
+    Action {
+        /// Owning repository.
+        repo: RepoId,
+        /// Whether the workflow succeeded.
+        passed: bool,
+        /// Workflow, branch and title as plain text.
+        body: String,
+    },
 }
 
 /// One successful discovery check for the application to persist.

@@ -1,19 +1,19 @@
 //! Resolve runner identities without using timing or resource usage as evidence.
 
 use super::{Connection, MachineState};
-use crate::{JobView, RepoId, Snapshot, Status};
+use crate::{DetailTarget, JobView, RepoId, Snapshot, Status};
 use pr_monitor_protocol::RunnerState;
 use serde::Serialize;
 use std::collections::HashMap;
 use url::Url;
 
-/// One job within a monitored PR.
+/// One job and its preferred detail view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct JobLink {
     /// Repository owning the job.
     pub repo: RepoId,
-    /// Pull request number.
-    pub number: u64,
+    /// PR when visible, otherwise the workflow run.
+    pub target: DetailTarget,
     /// Actions job ID.
     pub job_id: u64,
     /// Result for this job.
@@ -55,8 +55,21 @@ pub fn associate(snapshot: &Snapshot, machines: &[MachineState], api_url: &str) 
     let mut links = Vec::new();
     let mut running = HashMap::new();
     for repo in &snapshot.repos {
-        for pr in &repo.prs {
-            for job in pr.runs.iter().flat_map(|r| r.jobs.iter().flatten()) {
+        let mut seen = std::collections::HashSet::new();
+        let prs = repo.prs.iter().flat_map(|pr| {
+            pr.runs
+                .iter()
+                .map(move |run| (DetailTarget::Pr(pr.number), run))
+        });
+        let actions = repo
+            .actions
+            .iter()
+            .map(|run| (DetailTarget::Action(run.id), run));
+        for (target, run) in prs.chain(actions) {
+            for job in run.jobs.iter().flatten() {
+                if !seen.insert(job.id) {
+                    continue;
+                }
                 let association = resolve(job, &repo.repo, machines, site);
                 match &association {
                     Association::None => continue,
@@ -73,7 +86,7 @@ pub fn associate(snapshot: &Snapshot, machines: &[MachineState], api_url: &str) 
                 }
                 links.push(JobLink {
                     repo: repo.repo.clone(),
-                    number: pr.number,
+                    target,
                     job_id: job.id,
                     association,
                 });

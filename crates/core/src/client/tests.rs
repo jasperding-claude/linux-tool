@@ -729,3 +729,48 @@ async fn owned_repos_only_fetches_first_created_page_and_reuses_etag() {
     assert_eq!(client.owned_repos().await.unwrap(), page);
     assert_eq!(server.received_requests().await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn actions_cache_only_the_first_thirty_and_accept_missing_metadata() {
+    let server = MockServer::start().await;
+    let client = GitHubClient::new(&server.uri(), "secret").unwrap();
+    let route = "/repos/o/r/actions/runs";
+    let body = serde_json::json!({"workflow_runs":[
+        {"id":1}, {"id":2,"head_branch":null,"actor":null,"display_title":null,"run_number":null},
+        {"id":3,"head_branch":"main","actor":{"login":"alice"},"display_title":"build","run_number":7},
+        {"id":4,"actor":{}}, {"id":5,"actor":{"login":null}}
+    ]});
+    let first = Mock::given(method("GET"))
+        .and(path(route))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("etag", "\"runs\"")
+                .insert_header("link", format!("<{}/more>; rel=\"next\"", server.uri()))
+                .set_body_json(body),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert_eq!(client.actions("o", "r").await.unwrap().len(), 5);
+    drop(first);
+    Mock::given(method("GET"))
+        .and(path(route))
+        .and(header("if-none-match", "\"runs\""))
+        .respond_with(ResponseTemplate::new(304))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let runs = client.actions("o", "r").await.unwrap();
+    assert_eq!(
+        runs[2].actor.as_ref().unwrap().login.as_deref(),
+        Some("alice")
+    );
+    assert_eq!(runs[2].head_branch.as_deref(), Some("main"));
+    assert_eq!(runs[2].display_title.as_deref(), Some("build"));
+    assert_eq!(runs[2].run_number, Some(7));
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests
+        .iter()
+        .all(|r| r.url.query() == Some("per_page=30")));
+}

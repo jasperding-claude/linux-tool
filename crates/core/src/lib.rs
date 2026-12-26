@@ -3,6 +3,7 @@
 /// Name used by the desktop application.
 pub const APPLICATION_NAME: &str = "PR Monitor";
 
+mod action_notifications;
 mod app;
 mod auto_add;
 mod cache;

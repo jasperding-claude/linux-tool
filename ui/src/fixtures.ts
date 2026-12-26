@@ -6,6 +6,7 @@ export const job = (values: Partial<Job> = {}): Job => ({
 });
 
 export const run = (values: Partial<Run> = {}): Run => ({
+  display_title: null, head_branch: null, actor: null, run_number: null,
   id: 5, name: 'CI', event: 'pull_request', attempt: 1, status: 'running', html_url: null,
   started_at: '2026-01-01T00:00:00Z', completed_at: null, jobs: null, jobs_error: null, ...values,
 });
@@ -17,7 +18,7 @@ export const pull = (values: Partial<PullRequest> = {}): PullRequest => ({
 });
 
 export const repo = (name: string, values: Partial<Repo> = {}): Repo => ({
-  repo: { owner: 'octo', name }, loaded: true, error: null, prs: [], ...values,
+  repo: { owner: 'octo', name }, loaded: true, error: null, prs: [], actions: [], actions_loaded: true, actions_error: null, ...values,
 });
 
 export const appState = (repos: Repo[] = [], values: Partial<AppState> = {}): AppState => ({
@@ -30,7 +31,7 @@ export const appState = (repos: Repo[] = [], values: Partial<AppState> = {}): Ap
   settings: {
     only_mine: false,
     auto_add: true,
-    notifications: { new_pr: true, ci_started: true, needs_attention: true, ci_failed: true, ci_passed: true },
+    notifications: { new_pr: true, ci_started: true, needs_attention: true, ci_failed: true, ci_passed: true, action_failed: true, action_passed: false },
     alerts: { disk_full: true, disk_percent: 90, memory_low: true, runner_stopped: true, offline: true },
   },
   config_problem: null,

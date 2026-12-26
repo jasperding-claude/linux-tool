@@ -12,9 +12,18 @@ pub struct Text {
     body: String,
 }
 
-/// Describes what happened to which pull request.
+/// Describes a pull request or workflow result.
 pub fn text(notification: &Notification) -> Text {
-    let event = &notification.event;
+    let (repo, event) = match notification {
+        Notification::Pr { repo, event } => (repo, event),
+        Notification::Action { repo, passed, body } => {
+            let result = if *passed { "通过" } else { "失败" };
+            return Text {
+                title: format!("Action {result}：{}/{}", repo.owner, repo.name),
+                body: body.clone(),
+            };
+        }
+    };
     let what = match event.kind {
         NotificationKind::NewPr => "新 PR",
         NotificationKind::CiStarted => "CI 开始",
@@ -22,7 +31,6 @@ pub fn text(notification: &Notification) -> Text {
         NotificationKind::CiFailed => "CI 失败",
         NotificationKind::CiPassed => "CI 通过",
     };
-    let repo = &notification.repo;
     let body = match event.kind {
         NotificationKind::NewPr => format!("{}（{}）", event.title, event.author),
         _ => event.title.clone(),
@@ -87,7 +95,7 @@ mod tests {
     use pr_monitor_core::{NotificationEvent, RepoId};
 
     fn text_of(kind: NotificationKind) -> (String, String) {
-        let Text { title, body } = text(&Notification {
+        let Text { title, body } = text(&Notification::Pr {
             repo: RepoId::new("octo", "hello"),
             event: NotificationEvent {
                 kind,
@@ -114,6 +122,20 @@ mod tests {
         let (title, body) = text_of(NotificationKind::NewPr);
         assert_eq!(title, "新 PR：octo/hello #7");
         assert_eq!(body, "Fix <b>login</b>（alice）");
+    }
+
+    #[test]
+    fn action_text_preserves_plain_body_and_names_result() {
+        for (passed, label) in [(true, "通过"), (false, "失败")] {
+            let body = "CI · main · <b>fix</b>".to_owned();
+            let message = text(&Notification::Action {
+                repo: RepoId::new("o", "r"),
+                passed,
+                body: body.clone(),
+            });
+            assert_eq!(message.title, format!("Action {label}：o/r"));
+            assert_eq!(message.body, body);
+        }
     }
 
     #[test]

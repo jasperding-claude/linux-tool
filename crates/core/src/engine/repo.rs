@@ -1,13 +1,14 @@
 //! State and timing of one watched repository.
 
 use super::snapshot::{ErrorKind, PrView, RepoView, RunView};
-use super::types::{RepoId, RequestId};
+use super::types::{DetailTarget, Notification, RepoId, RequestId};
+use crate::action_notifications::ActionNotifier;
 use crate::{
     select_latest_runs, summarize_pr, GitHubError, Job, Notifier, PrObservation, PullRequest,
     Status, WorkflowRun,
 };
 use chrono::{DateTime, Duration, Utc};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const LIST_INTERVAL: Duration = Duration::seconds(60);
 const ACTIVE_INTERVAL: Duration = Duration::seconds(10);
@@ -29,7 +30,7 @@ pub(super) struct Filter<'a> {
 pub(super) enum Scope {
     /// The pull request list and the runs of every visible pull request.
     Full,
-    /// Only pull requests whose CI is still moving.
+    /// Only active pull requests and unfinished Actions runs.
     Active,
 }
 
@@ -39,23 +40,28 @@ pub(super) struct Round {
     scope: Scope,
     waiting: BTreeSet<RequestId>,
     listed: bool,
+    actions_fresh: bool,
+    requested: BTreeSet<RunKey>,
     fresh: BTreeSet<u64>,
     error: Option<GitHubError>,
 }
 
-#[derive(Debug)]
-struct RunState {
-    run: WorkflowRun,
+type RunKey = (u64, Option<u64>);
+
+fn key(run: &WorkflowRun) -> RunKey {
+    (run.id, run.run_attempt)
+}
+
+fn completed(run: &WorkflowRun) -> bool {
+    run.status.as_deref() == Some("completed")
+}
+
+#[derive(Debug, Default)]
+struct JobState {
     jobs: Option<Vec<Job>>,
     /// The jobs were fetched after the run had completed.
     jobs_final: bool,
     jobs_error: Option<ErrorKind>,
-}
-
-impl RunState {
-    fn completed(&self) -> bool {
-        self.run.status.as_deref() == Some("completed")
-    }
 }
 
 #[derive(Debug)]
@@ -64,7 +70,7 @@ struct PrState {
     status: Status,
     loaded: bool,
     error: Option<ErrorKind>,
-    runs: Vec<RunState>,
+    runs: Vec<WorkflowRun>,
 }
 
 impl PrState {
@@ -88,6 +94,12 @@ pub(super) struct JobsWanted {
 pub(super) struct RepoState {
     pub(super) id: RepoId,
     prs: Vec<PrState>,
+    actions: Vec<WorkflowRun>,
+    actions_loaded: bool,
+    actions_error: Option<ErrorKind>,
+    action_notifier: ActionNotifier,
+    // Both lists may reference the same attempt, in either response order.
+    jobs: BTreeMap<RunKey, JobState>,
     loaded: bool,
     error: Option<ErrorKind>,
     notifier: Notifier,
@@ -103,6 +115,11 @@ impl RepoState {
         Self {
             id,
             prs: Vec::new(),
+            actions: Vec::new(),
+            actions_loaded: false,
+            actions_error: None,
+            action_notifier: ActionNotifier::default(),
+            jobs: BTreeMap::new(),
             loaded: false,
             error: None,
             notifier: Notifier::new(),
@@ -160,6 +177,8 @@ impl RepoState {
             scope,
             waiting: BTreeSet::new(),
             listed: false,
+            actions_fresh: false,
+            requested: BTreeSet::new(),
             fresh: BTreeSet::new(),
             error: None,
         });
@@ -190,7 +209,7 @@ impl RepoState {
         self.prs
             .iter()
             .filter(|pr| pr.visible(filter))
-            .filter(|pr| scope == Scope::Full || self.is_active(pr))
+            .filter(|pr| scope == Scope::Full || (self.error.is_none() && self.is_active(pr)))
             .map(|pr| (pr.pr.number, pr.pr.head.sha.clone()))
             .collect()
     }
@@ -202,22 +221,72 @@ impl RepoState {
         ) || self.notifier.needs_confirmation(pr.pr.number)
     }
 
-    /// Runs of a pull request whose jobs should be fetched now.
-    pub(super) fn jobs_wanted(&self, number: u64, detail_open: bool) -> Vec<JobsWanted> {
-        let Some(pr) = self.prs.iter().find(|pr| pr.pr.number == number) else {
-            return Vec::new();
+    pub(super) fn actions_active(&self) -> bool {
+        self.actions_error.is_none() && self.actions.iter().any(|run| !completed(run))
+    }
+
+    pub(super) fn set_actions(&mut self, result: Result<Vec<WorkflowRun>, GitHubError>) {
+        match result {
+            Ok(runs) => {
+                self.actions = runs;
+                self.actions_loaded = true;
+                self.actions_error = None;
+                if let Some(round) = &mut self.round {
+                    round.actions_fresh = true;
+                }
+            }
+            Err(error) => self.actions_error = Some((&error).into()),
+        }
+    }
+
+    /// A missing target selects the whole Actions list.
+    pub(super) fn jobs_wanted(
+        &mut self,
+        target: Option<DetailTarget>,
+        detail: Option<DetailTarget>,
+    ) -> Vec<JobsWanted> {
+        let runs = match target {
+            Some(DetailTarget::Pr(number)) => {
+                let Some(pr) = self.prs.iter().find(|pr| pr.pr.number == number) else {
+                    return vec![];
+                };
+                &pr.runs
+            }
+            _ => &self.actions,
         };
-        pr.runs
-            .iter()
-            .filter(|run| {
-                !run.completed() || (!run.jobs_final && (detail_open || run.jobs.is_some()))
-            })
-            .map(|run| JobsWanted {
-                run_id: run.run.id,
-                attempt: run.run.run_attempt,
-                is_final: run.completed(),
-            })
-            .collect()
+        let mut wanted = Vec::new();
+        for run in runs {
+            let action = DetailTarget::Action(run.id);
+            if matches!(target, Some(DetailTarget::Action(_))) && target != Some(action) {
+                continue;
+            }
+            let open = detail == Some(target.unwrap_or(action));
+            let cached = self.jobs.get(&key(run));
+            // Opening a detail between polls can use the live jobs already on screen.
+            if !completed(run) && self.round.is_none() && cached.is_some_and(|j| j.jobs.is_some()) {
+                continue;
+            }
+            if completed(run)
+                && (cached.is_some_and(|j| j.jobs_final)
+                    || (!open && !cached.is_some_and(|j| j.jobs.is_some())))
+            {
+                continue;
+            }
+            // A fast job response can arrive before the second list in this round.
+            if self
+                .round
+                .as_mut()
+                .is_some_and(|round| !round.requested.insert(key(run)))
+            {
+                continue;
+            }
+            wanted.push(JobsWanted {
+                run_id: run.id,
+                attempt: run.run_attempt,
+                is_final: completed(run),
+            });
+        }
+        wanted
     }
 
     pub(super) fn set_pulls(&mut self, pulls: Vec<PullRequest>) {
@@ -255,25 +324,7 @@ impl RepoState {
         else {
             return;
         };
-        let mut old = std::mem::take(&mut pr.runs);
-        pr.runs = select_latest_runs(runs)
-            .into_iter()
-            .map(|run| {
-                let known = old
-                    .iter()
-                    .position(|old| old.run.id == run.id && old.run.run_attempt == run.run_attempt)
-                    .map(|index| old.swap_remove(index));
-                match known {
-                    Some(known) => RunState { run, ..known },
-                    None => RunState {
-                        run,
-                        jobs: None,
-                        jobs_final: false,
-                        jobs_error: None,
-                    },
-                }
-            })
-            .collect();
+        pr.runs = select_latest_runs(runs);
         pr.status = summarize_pr(runs);
         pr.loaded = true;
         pr.error = None;
@@ -288,30 +339,37 @@ impl RepoState {
         }
     }
 
-    pub(super) fn set_jobs(
-        &mut self,
-        number: u64,
-        wanted: &JobsWanted,
-        result: Result<Vec<Job>, &GitHubError>,
-    ) {
-        let run = self
-            .prs
-            .iter_mut()
-            .find(|pr| pr.pr.number == number)
-            .and_then(|pr| {
-                pr.runs.iter_mut().find(|run| {
-                    run.run.id == wanted.run_id && run.run.run_attempt == wanted.attempt
-                })
-            });
-        let Some(run) = run else { return };
+    pub(super) fn set_jobs(&mut self, wanted: &JobsWanted, result: Result<Vec<Job>, GitHubError>) {
+        let id = (wanted.run_id, wanted.attempt);
+        let state = self.jobs.entry(id).or_default();
         match result {
             Ok(jobs) => {
-                run.jobs = Some(jobs);
-                run.jobs_final = wanted.is_final;
-                run.jobs_error = None;
+                state.jobs = Some(jobs);
+                state.jobs_final = wanted.is_final;
+                state.jobs_error = None;
             }
-            Err(error) => run.jobs_error = Some(error.into()),
+            Err(error) => {
+                state.jobs_error = Some((&error).into());
+                if error != GitHubError::NotFound
+                    && self
+                        .prs
+                        .iter()
+                        .flat_map(|pr| &pr.runs)
+                        .any(|run| key(run) == id)
+                {
+                    self.note_error(error);
+                }
+            }
         }
+    }
+
+    fn run_view(&self, run: &WorkflowRun) -> RunView {
+        let jobs = self.jobs.get(&key(run));
+        RunView::new(
+            run,
+            jobs.and_then(|j| j.jobs.as_deref()),
+            jobs.and_then(|j| j.jobs_error),
+        )
     }
 
     /// Remembers why the refresh in progress is incomplete.
@@ -330,11 +388,20 @@ impl RepoState {
         now: DateTime<Utc>,
         filter: &Filter<'_>,
         low_quota: bool,
-    ) -> Vec<crate::NotificationEvent> {
+    ) -> Vec<Notification> {
         let Some(round) = self.round.take() else {
             return Vec::new();
         };
-        let events = if round.listed || round.scope == Scope::Active {
+        let current: BTreeSet<_> = self
+            .actions
+            .iter()
+            .chain(self.prs.iter().flat_map(|pr| &pr.runs))
+            .map(key)
+            .collect();
+        self.jobs.retain(|id, _| current.contains(id));
+        let mut events = Vec::new();
+        let heads_known = round.listed || (round.scope == Scope::Active && self.error.is_none());
+        if heads_known {
             let observations: Vec<_> = self
                 .prs
                 .iter()
@@ -347,27 +414,45 @@ impl RepoState {
                     runs: pr
                         .runs
                         .iter()
-                        .map(|run| (run.run.id, run.run.run_attempt.unwrap_or(0)))
+                        .map(|run| (run.id, run.run_attempt.unwrap_or(0)))
                         .collect(),
                     fresh: round.fresh.contains(&pr.pr.number),
                     visible: pr.visible(filter),
                 })
                 .collect();
-            self.notifier.observe(&observations)
-        } else {
-            Vec::new()
-        };
-
-        self.error = round.error.as_ref().map(ErrorKind::from);
-        let delay = list_delay(low_quota, round.error.as_ref(), &mut self.backoff);
-        if round.scope == Scope::Full || round.error.is_some() {
-            self.next_list = now + delay;
+            events.extend(
+                self.notifier
+                    .observe(&observations)
+                    .into_iter()
+                    .map(|event| Notification::Pr {
+                        repo: self.id.clone(),
+                        event,
+                    }),
+            );
         }
-        let active = round.error.is_none()
-            && self
-                .prs
-                .iter()
-                .any(|pr| pr.visible(filter) && self.is_active(pr));
+        if round.actions_fresh {
+            let heads =
+                heads_known.then(|| self.prs.iter().map(|pr| pr.pr.head.sha.as_str()).collect());
+            events.extend(
+                self.action_notifier
+                    .observe(&self.id, &self.actions, heads.as_ref()),
+            );
+        }
+
+        // An Actions-only round during PR backoff cannot clear or postpone the PR retry.
+        if round.scope == Scope::Full || self.error.is_none() {
+            self.error = round.error.as_ref().map(ErrorKind::from);
+            let delay = list_delay(low_quota, round.error.as_ref(), &mut self.backoff);
+            if round.scope == Scope::Full || round.error.is_some() {
+                self.next_list = now + delay;
+            }
+        }
+        let active = self.actions_active()
+            || (self.error.is_none()
+                && self
+                    .prs
+                    .iter()
+                    .any(|pr| pr.visible(filter) && self.is_active(pr)));
         self.next_active = active.then(|| now + ACTIVE_INTERVAL * quota_factor(low_quota));
         if std::mem::take(&mut self.refresh_again) {
             self.next_list = now;
@@ -393,16 +478,15 @@ impl RepoState {
                 status: pr.status,
                 loaded: pr.loaded,
                 error: pr.error,
-                runs: pr
-                    .runs
-                    .iter()
-                    .map(|run| RunView::new(&run.run, run.jobs.as_deref(), run.jobs_error))
-                    .collect(),
+                runs: pr.runs.iter().map(|run| self.run_view(run)).collect(),
             })
             .collect();
         prs.sort_by_key(|pr| std::cmp::Reverse((pr.updated_at, pr.number)));
         RepoView {
             repo: self.id.clone(),
+            actions: self.actions.iter().map(|run| self.run_view(run)).collect(),
+            actions_loaded: self.actions_loaded,
+            actions_error: self.actions_error,
             loaded: self.loaded,
             error: self.error,
             prs,

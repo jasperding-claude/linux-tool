@@ -14,6 +14,7 @@ impl DataSource for FakeGitHub {
                     login: "alice".into(),
                 }),
                 Request::Pulls { .. } => Response::Pulls(Vec::new()),
+                Request::Actions { .. } => Response::Actions(vec![]),
                 Request::Runs { .. } => Response::Runs(Vec::new()),
                 Request::Jobs { .. } => Response::Jobs(Vec::new()),
                 Request::OwnedRepos => Response::OwnedRepos(vec![]),
@@ -284,7 +285,7 @@ async fn unwanted_notifications_are_recognized_at_once() {
     use crate::{NotificationEvent, NotificationKind};
     let setup = Setup::new();
     let app = setup.start();
-    let started = Notification {
+    let started = Notification::Pr {
         repo: RepoId::new("octo", "hello"),
         event: NotificationEvent {
             kind: NotificationKind::CiStarted,
@@ -447,3 +448,22 @@ async fn available_repos_are_on_demand_and_leave_snapshot_unchanged() {
 
 mod discovery;
 mod machines;
+
+#[tokio::test]
+async fn action_switches_apply_independently() {
+    let setup = Setup::new();
+    let app = setup.start();
+    let note = |passed| Notification::Action {
+        repo: RepoId::new("o", "r"),
+        passed,
+        body: String::new(),
+    };
+    assert!(app.wants(&note(false)));
+    assert!(!app.wants(&note(true)));
+    let mut settings = app.state().settings.clone();
+    settings.notifications.action_failed = false;
+    settings.notifications.action_passed = true;
+    app.update_settings(settings);
+    assert!(!app.wants(&note(false)));
+    assert!(app.wants(&note(true)));
+}

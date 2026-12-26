@@ -61,7 +61,7 @@ pub fn run() {
             commands::remove_repo,
             commands::update_settings,
             commands::refresh,
-            commands::open_pr_detail,
+            commands::open_detail,
             commands::get_job_log,
             commands::open_on_github,
             commands::send_test_notification,

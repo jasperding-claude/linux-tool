@@ -45,6 +45,10 @@ fn snapshot(jobs: Vec<JobView>) -> Snapshot {
         id: 1,
         name: None,
         event: None,
+        display_title: None,
+        actor: None,
+        run_number: None,
+        head_branch: None,
         attempt: None,
         status: Status::Running,
         html_url: None,
@@ -72,6 +76,9 @@ fn snapshot(jobs: Vec<JobView>) -> Snapshot {
         repo: repo(),
         loaded: true,
         error: None,
+        actions: vec![],
+        actions_loaded: true,
+        actions_error: None,
         prs: vec![pr],
     });
     snapshot
@@ -191,7 +198,7 @@ fn reverse_requires_busy_and_exactly_one_running_job() {
         let links = associate(&snapshot(jobs), &ms, API);
         assert_eq!(links.len(), count as usize + 1);
         for link in links {
-            assert_eq!(link.number, 7);
+            assert_eq!(link.target, DetailTarget::Pr(7));
             assert_eq!(
                 link.association,
                 matched("m", false, count == 1 && link.job_id == 1)
@@ -203,4 +210,30 @@ fn reverse_requires_busy_and_exactly_one_running_job() {
         associate(&snapshot(vec![job(1, Status::Running)]), &ms, API)[0].association,
         matched("m", false, false)
     );
+}
+
+#[test]
+fn actions_link_both_ways_and_shared_jobs_prefer_the_pr() {
+    let mut s = snapshot(vec![job(8, Status::Running)]);
+    let machines = [machine("m", None)];
+    s.repos[0].actions = s.repos[0].prs[0].runs.clone();
+    let links = associate(&s, &machines, API);
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].target, DetailTarget::Pr(7));
+    assert_eq!(links[0].association, matched("m", false, true));
+    s.repos[0].prs.clear();
+    let links = associate(&s, &machines, API);
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].target, DetailTarget::Action(1));
+    for (target, json) in [
+        (DetailTarget::Action(1), json!({"action":1})),
+        (DetailTarget::Pr(7), json!({"pr":7})),
+    ] {
+        assert_eq!(serde_json::to_value(target).unwrap(), json);
+        assert_eq!(
+            serde_json::from_value::<DetailTarget>(json).unwrap(),
+            target
+        );
+    }
+    assert_eq!(links[0].association, matched("m", false, true));
 }

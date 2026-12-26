@@ -44,11 +44,24 @@ pub struct Branch {
     pub ref_: Option<String>,
 }
 
+/// Optional identity attached to a workflow run.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Actor {
+    /// Login, when available.
+    pub login: Option<String>,
+}
+
 /// A GitHub Actions workflow run.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct WorkflowRun {
     /// Run ID.
     pub id: u64,
+    /// Title supplied by GitHub.
+    pub display_title: Option<String>,
+    /// Branch on which the workflow ran.
+    pub head_branch: Option<String>,
+    /// Who triggered the run.
+    pub actor: Option<Actor>,
     /// Workflow display name.
     #[serde(default)]
     pub name: Option<String>,

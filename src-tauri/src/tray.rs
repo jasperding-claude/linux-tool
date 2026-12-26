@@ -310,6 +310,9 @@ mod tests {
                     repo: RepoId::new("octo", "hello"),
                     loaded: true,
                     error: None,
+                    actions: vec![],
+                    actions_loaded: true,
+                    actions_error: None,
                     prs,
                 }],
             },
@@ -348,6 +351,31 @@ mod tests {
         ] {
             assert_eq!(View::new(&valid(&[status])).icon, icon, "{status:?}");
         }
+    }
+
+    #[test]
+    fn actions_leave_icon_and_counts_unchanged() {
+        let mut state = valid(&[Status::Passed]);
+        let before = View::new(&state);
+        let repo = &mut state.monitor.repos[0];
+        repo.actions_error = Some(ErrorKind::Network);
+        repo.actions.push(pr_monitor_core::RunView {
+            id: 1,
+            name: None,
+            run_number: None,
+            display_title: None,
+            actor: None,
+            head_branch: None,
+            status: Status::Failed,
+            event: None,
+            attempt: None,
+            html_url: None,
+            started_at: None,
+            completed_at: None,
+            jobs: None,
+            jobs_error: None,
+        });
+        assert_eq!(View::new(&state), before);
     }
 
     #[test]

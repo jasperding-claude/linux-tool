@@ -9,7 +9,7 @@ import type { Job, JobLink, MachineState } from './types';
 vi.mock('./api');
 const backend = vi.mocked(api);
 const link: JobLink = {
-  repo: repo('tools').repo, number: 7, job_id: 50, kind: 'matched', directory: '/srv/ci',
+  repo: repo('tools').repo, target: { pr: 7 }, job_id: 50, kind: 'matched', directory: '/srv/ci',
   machine_id: 'm1', reverse: true, stale: false,
 };
 let update: (m: MachineState) => void;
@@ -172,4 +172,22 @@ it('shows ambiguity without a link and clears it when unmatched', async () => {
   expect(backend.getMachineHistory).not.toHaveBeenCalled();
   act(() => links([]));
   expect(screen.queryByText(/无法确定|Linux CI/)).toBeNull();
+});
+
+it('navigates from Actions to a machine and back through the running job', async () => {
+  backend.getJobLinks.mockResolvedValue([{ ...link, target: { action: 5 } }]);
+  const action = run({ display_title: 'Nightly', event: 'schedule', run_number: 12, jobs: [job()] });
+  backend.getState.mockResolvedValue(appState([repo('tools', { actions: [action] })]));
+  await act(async () => { render(<App />); });
+  await click('Actions');
+  await click(/Nightly.*定时任务/);
+  expect(screen.getByText(/当前 CPU 1.0 核/)).toBeVisible();
+  const machineButton = await click('Linux CI');
+  const jobButton = await click('octo/tools Actions #12 · build');
+  expect(screen.getByRole('heading', { name: 'Nightly' })).toBeVisible();
+  expect(backend.openDetail).toHaveBeenLastCalledWith(link.repo, { action: 5 });
+  await click(/返回机器/);
+  expect(jobButton).toHaveFocus();
+  await click(/返回 Actions/);
+  expect(machineButton).toHaveFocus();
 });

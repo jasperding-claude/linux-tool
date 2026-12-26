@@ -4,6 +4,7 @@ import { MachineLink, useNavigation } from './JobLinks';
 import { useNow } from './hooks';
 import { RepoPicker } from './RepoPicker';
 import { Notices, StatusBadge } from './parts';
+import { Actions } from './Actions';
 import { PrDetail } from './PrDetail';
 import { ERROR, formatAgo, formatDuration, repoKey, repoName, totalElapsed } from './text';
 import type { AppState, PullRequest, Repo, RepoId } from './types';
@@ -14,8 +15,16 @@ export function Dashboard({ state, onOpenSettings }: { state: AppState; onOpenSe
   const { repos, overall } = state.monitor;
   const [selected, setSelected] = useState<string | null>(null);
   const { page, back } = useNavigation();
-  const [target, setTarget] = useState<Target | null>(page.view === 'pr' ? page.target ?? null : null);
-  const now = useNow(repos.some((repo) => repo.prs.some((pr) => pr.runs.some((run) => run.status === 'running'))));
+  const actions = page.view === 'actions';
+  const link = page.view === 'pr' ? page.target : undefined;
+  const [target, setTarget] = useState<Target | null>(link && 'pr' in link.target
+    ? { repo: link.repo, number: link.target.pr } : null);
+  const actionLink = page.view === 'actions' ? page.target : undefined;
+  const [action, setAction] = useState(actionLink && 'action' in actionLink.target
+    ? { repo: actionLink.repo, id: actionLink.target.action } : null);
+  const now = useNow(repos.some((repo) => actions
+    ? repo.actions.some((run) => run.status === 'running')
+    : repo.prs.some((pr) => pr.runs.some((run) => run.status === 'running'))));
 
   // The selected repository may have been removed.
   const shown = repos.filter((repo) => repoKey(repo.repo) === selected);
@@ -23,13 +32,14 @@ export function Dashboard({ state, onOpenSettings }: { state: AppState; onOpenSe
   const select = (key: string | null) => {
     setSelected(key);
     setTarget(null);
+    setAction(null);
   };
 
   return (
     <div className="dashboard">
       <header>
         <h1>PR Monitor</h1>
-        {repos.some((repo) => repo.prs.length > 0) && <StatusBadge status={overall} />}
+        {!actions && repos.some((repo) => repo.prs.length > 0) && <StatusBadge status={overall} />}
         <span className="spacer" />
         <button type="button" onClick={() => void api.refresh()}>刷新</button>
         <button type="button" onClick={onOpenSettings}>设置</button>
@@ -38,26 +48,30 @@ export function Dashboard({ state, onOpenSettings }: { state: AppState; onOpenSe
         <button type="button" aria-current={shown.length === 0} onClick={() => select(null)}>全部仓库</button>
         {repos.map((repo) => {
           const key = repoKey(repo.repo);
+          const error = actions ? repo.actions_error : repo.error;
+          const loaded = actions ? repo.actions_loaded : repo.loaded;
+          const count = actions ? repo.actions.length : repo.prs.length;
           return (
             <button type="button" key={key} aria-current={shown.length > 0 && key === selected} onClick={() => select(key)}>
               <span className="name">{repoName(repo.repo)}</span>
-              {repo.error
-                ? <span className="count" title={ERROR[repo.error]}>⚠<span className="hidden-text">有问题</span></span>
-                : <span className="count">{repo.loaded ? repo.prs.length : '…'}</span>}
+              {error
+                ? <span className="count" title={ERROR[error]}>⚠<span className="hidden-text">有问题</span></span>
+                : <span className="count">{loaded ? count : '…'}</span>}
             </button>
           );
         })}
-        <label className="check">
+        {!actions && <label className="check">
           <input
             type="checkbox" checked={state.settings.only_mine}
             onChange={(event) => void api.updateSettings({ ...state.settings, only_mine: event.target.checked })}
           />
           仅看我的 PR
-        </label>
+        </label>}
       </nav>
       <main>
         <Notices state={state} />
-        {target
+        {actions && <Actions repos={visible} now={now} target={action} setTarget={setAction} />}
+        {!actions && (target
           ? (
             <PrDetail
               key={`${repoKey(target.repo)}#${target.number}`}
@@ -66,7 +80,7 @@ export function Dashboard({ state, onOpenSettings }: { state: AppState; onOpenSe
                 .find((pr) => pr.number === target.number)}
             />
           )
-          : <PrList repos={visible} onlyMine={state.settings.only_mine} now={now} onOpen={setTarget} />}
+          : <PrList repos={visible} onlyMine={state.settings.only_mine} now={now} onOpen={setTarget} />)}
       </main>
     </div>
   );

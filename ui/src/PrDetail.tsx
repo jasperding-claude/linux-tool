@@ -12,8 +12,8 @@ export function PrDetail({ repo, number, pr, now, onBack, returnToSource }: {
 }) {
   const { owner, name } = repo;
   useEffect(() => {
-    void api.openPrDetail({ owner, name }, number);
-    return () => void api.closePrDetail();
+    void api.openDetail({ owner, name }, { pr: number });
+    return () => void api.closeDetail();
   }, [owner, name, number]);
 
   return (
@@ -42,10 +42,11 @@ export function PrDetail({ repo, number, pr, now, onBack, returnToSource }: {
 /** Finished successfully or not started: nothing to look at right away. */
 const isQuiet = (item: { status: Run['status'] }) => item.status === 'passed' || item.status === 'queued';
 
-function RunItem({ repo, run, now }: { repo: RepoId; run: Run; now: number }) {
+/** Workflow disclosure shared by PR and Actions details. */
+export function RunItem({ repo, run, now, expand }: { repo: RepoId; run: Run; now: number; expand?: boolean }) {
   return (
     <Disclosure
-      initiallyOpen={!isQuiet(run)}
+      initiallyOpen={expand || !isQuiet(run)}
       summary={(
         <>
           <StatusBadge status={run.status} />

@@ -92,6 +92,12 @@ pub struct RepoView {
     pub loaded: bool,
     /// Why the shown data is out of date, if it is.
     pub error: Option<ErrorKind>,
+    /// Latest runs across all events.
+    pub actions: Vec<RunView>,
+    /// Whether a run list has arrived.
+    pub actions_loaded: bool,
+    /// Last failure fetching the run list.
+    pub actions_error: Option<ErrorKind>,
     /// Shown pull requests, most recently updated first.
     pub prs: Vec<PrView>,
 }
@@ -132,6 +138,14 @@ pub struct PrView {
 pub struct RunView {
     /// Run ID.
     pub id: u64,
+    /// Title supplied by GitHub.
+    pub display_title: Option<String>,
+    /// Branch on which the workflow ran.
+    pub head_branch: Option<String>,
+    /// Who triggered the run.
+    pub actor: Option<String>,
+    /// Sequence number within the workflow.
+    pub run_number: Option<u64>,
     /// Workflow name.
     pub name: Option<String>,
     /// Triggering event.
@@ -197,6 +211,10 @@ impl RunView {
         let completed = run.status.as_deref() == Some("completed");
         Self {
             id: run.id,
+            run_number: run.run_number,
+            display_title: run.display_title.clone(),
+            head_branch: run.head_branch.clone(),
+            actor: run.actor.as_ref().and_then(|actor| actor.login.clone()),
             name: run.name.clone(),
             event: run.event.clone(),
             attempt: run.run_attempt,

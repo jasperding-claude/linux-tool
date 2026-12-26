@@ -26,7 +26,7 @@ beforeEach(() => {
   });
   for (const action of [
     backend.setToken, backend.clearToken, backend.addRepo, backend.removeRepo, backend.updateSettings,
-    backend.refresh, backend.openPrDetail, backend.closePrDetail, backend.openOnGitHub, backend.sendTestNotification,
+    backend.refresh, backend.openDetail, backend.closeDetail, backend.openOnGitHub, backend.sendTestNotification,
   ]) action.mockResolvedValue(undefined);
 });
 afterEach(cleanup);
@@ -263,13 +263,13 @@ describe('details', () => {
 
   it('loads jobs while open and stops afterwards', async () => {
     await open([repo('a', { prs: [pull({ runs: [run()] })] })]);
-    expect(backend.openPrDetail).toHaveBeenCalledWith({ owner: 'octo', name: 'a' }, 7);
+    expect(backend.openDetail).toHaveBeenCalledWith({ owner: 'octo', name: 'a' }, { pr: 7 });
     expect(screen.getByText('正在加载 job…')).toBeInTheDocument();
-    expect(backend.closePrDetail).not.toHaveBeenCalled();
+    expect(backend.closeDetail).not.toHaveBeenCalled();
     act(() => push(appState([repo('a', { prs: [pull({ runs: [run()] })] })], { revision: 2 })));
-    expect(backend.openPrDetail).toHaveBeenCalledOnce();
+    expect(backend.openDetail).toHaveBeenCalledOnce();
     await click('← 返回列表');
-    expect(backend.closePrDetail).toHaveBeenCalledOnce();
+    expect(backend.closeDetail).toHaveBeenCalledOnce();
     expect(rows()).toHaveLength(1);
   });
 
@@ -535,5 +535,117 @@ describe('repository picker', () => {
     act(() => push(appState([repo('old'), repo('tools')], { revision: 2 })));
     expect(box(/Octo\/Tools/)).toBeDisabled();
     expect(screen.getByRole('button', { name: '添加所选（0）' })).toBeDisabled();
+  });
+});
+
+describe('Actions', () => {
+  const actionRows = () => within(screen.getByRole('list', { name: 'Actions 运行列表' })).queryAllByRole('listitem');
+  const failed = run({
+    display_title: '<b>release</b>', status: 'failed', head_branch: 'main', actor: 'alice',
+    event: 'workflow_dispatch', run_number: 42, completed_at: '2026-01-01T00:01:02Z',
+  });
+
+  it('merges by start time, filters repositories and statuses and renders titles literally', async () => {
+    const state = appState([
+      repo('a', { actions: [failed, run({ id: 6, display_title: 'waiting', status: 'needs_attention', started_at: null })] }),
+      repo('b', { actions: [
+        run({ display_title: 'newer', started_at: '2025-12-31T23:00:00-02:00', event: 'custom_event' }),
+        run({ id: 7, display_title: 'queue', status: 'queued', started_at: '2025-12-01T00:00:00Z' }),
+      ] }),
+    ]);
+    state.settings.only_mine = true;
+    await show(state);
+    const nav = within(screen.getByRole('group', { name: '视图' }));
+    expect(nav.getAllByRole('button').map((b) => b.textContent)).toEqual(['PR', 'Actions', '机器']);
+    await click('Actions');
+    expect(screen.queryByLabelText('仅看我的 PR')).toBeNull();
+    const rows = actionRows();
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent(/newer.*custom_event/);
+    expect(rows[1]).toHaveTextContent(/失败.*<b>release<\/b>.*CI #42.*octo\/a.*main.*手动触发.*alice.*耗时 1 分 2 秒/);
+    expect(rows[1].querySelector('b')).toBeNull();
+    expect(rows[1].querySelector('time')).toHaveAttribute('datetime', failed.started_at);
+    expect(rows[2]).toHaveTextContent('queue');
+    expect(rows[3]).toHaveTextContent('waiting');
+    await click('进行中');
+    expect(actionRows()).toHaveLength(3);
+    expect(screen.queryByText('<b>release</b>')).toBeNull();
+    await click('失败');
+    expect(actionRows()).toHaveLength(1);
+    expect(actionRows()[0]).toHaveTextContent('release');
+    await userEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: /octo\/b/ }));
+    expect(screen.getByText('没有符合筛选条件的运行。')).toBeVisible();
+    await click('全部');
+    expect(actionRows()).toHaveLength(2);
+    await click('全部仓库');
+    expect(actionRows()).toHaveLength(4);
+    await click('PR');
+    expect(screen.getByLabelText('仅看我的 PR')).toBeChecked();
+  });
+
+  it('keeps the overall PR status off the Actions page', async () => {
+    const state = appState([repo('a', { prs: [pull()] })]);
+    state.monitor.overall = 'failed';
+    await show(state);
+    const header = () => within(screen.getByRole('banner'));
+    expect(header().getByText('失败')).toBeVisible();
+    await click('Actions');
+    expect(header().queryByText('失败')).toBeNull();
+  });
+
+  it('shows loading, errors, stale rows, no runs and no repositories', async () => {
+    await show(appState());
+    await click('Actions');
+    expect(screen.getByText(/还没有监控任何仓库/)).toBeVisible();
+    const update = (revision: number, values: Partial<Repo>) =>
+      act(() => push(appState([repo('a', values)], { revision })));
+    update(2, { actions_loaded: false });
+    expect(screen.getByRole('status')).toHaveTextContent(/正在加载 Actions.*octo\/a/);
+    update(3, { actions_loaded: false, actions_error: 'network' });
+    expect(screen.getByRole('alert')).toHaveTextContent(/octo\/a.*无法连接 GitHub/);
+    expect(screen.queryByRole('status')).toBeNull();
+    update(4, { actions: [failed], actions_error: 'forbidden' });
+    expect(screen.getByRole('alert')).toHaveTextContent(/没有权限.*可能已过期/);
+    expect(actionRows()).toHaveLength(1);
+    update(5, { error: 'network' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText('没有 Actions 运行记录。')).toBeVisible();
+  });
+
+  it('opens run jobs, steps, logs and GitHub links and handles a vanished run', async () => {
+    const url = 'https://github.com/octo/a/actions/runs/5';
+    const build = job({
+      status: 'failed', completed_at: failed.completed_at,
+      steps: [{ name: 'compile', number: 1, status: 'failed', started_at: null, completed_at: null }],
+    });
+    backend.getJobLog.mockResolvedValue({ text: '<b>log</b>', truncated: false });
+    await show(appState([repo('a', { actions: [{ ...failed, html_url: url, jobs: [build] }] })]));
+    await click('Actions');
+    await click(/release/);
+    expect(backend.openDetail).toHaveBeenCalledWith(repo('a').repo, { action: 5 });
+    expect(screen.getByRole('heading', { name: '<b>release</b>' })).toBeVisible();
+    expect(screen.getByText('compile')).toBeVisible();
+    await click('查看日志');
+    expect(screen.getByText('<b>log</b>')).toBeVisible();
+    await click(/在 GitHub 打开 workflow/);
+    expect(backend.openOnGitHub).toHaveBeenCalledWith(url);
+    act(() => push(appState([repo('a')], { revision: 2 })));
+    expect(screen.getByText(/运行已不在/)).toBeVisible();
+    await click(/返回列表/);
+    expect(backend.closeDetail).toHaveBeenCalledOnce();
+  });
+
+  it('edits both Action switches independently', async () => {
+    const state = appState();
+    await show(state);
+    await click('设置');
+    for (const [label, key] of [['Action 通过', 'action_passed'], ['Action 失败', 'action_failed']] as const) {
+      const field = screen.getByLabelText(label);
+      expect(field).toHaveProperty('checked', state.settings.notifications[key]);
+      await userEvent.click(field);
+      expect(backend.updateSettings).toHaveBeenLastCalledWith({
+        ...state.settings, notifications: { ...state.settings.notifications, [key]: !state.settings.notifications[key] },
+      });
+    }
   });
 });

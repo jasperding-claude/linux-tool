@@ -43,6 +43,9 @@ impl DataSource for GitHubClient {
                 Request::Pulls { repo } => {
                     Response::Pulls(self.pulls(&repo.owner, &repo.name).await?)
                 }
+                Request::Actions { repo } => {
+                    Response::Actions(self.actions(&repo.owner, &repo.name).await?)
+                }
                 Request::Runs { repo, sha } => {
                     Response::Runs(self.runs(&repo.owner, &repo.name, &sha).await?)
                 }

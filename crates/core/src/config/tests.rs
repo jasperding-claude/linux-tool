@@ -72,7 +72,7 @@ fn file_holds_only_known_fields() {
             "alerts": {"disk_full": true, "disk_percent": 90, "memory_low": true, "runner_stopped": true, "offline": true},
             "only_mine": true,
             "notifications": {"new_pr": true, "ci_started": false, "needs_attention": true,
-                "ci_failed": true, "ci_passed": true},
+                "ci_failed": true, "ci_passed": true, "action_failed": true, "action_passed": false},
         }),
         "in particular, there is no place for a token"
     );
@@ -90,6 +90,8 @@ fn missing_fields_get_defaults() {
     assert_eq!(problem, None);
     assert!(!config.notifications.new_pr);
     assert!(config.notifications.ci_failed);
+    assert!(config.notifications.action_failed);
+    assert!(!config.notifications.action_passed);
 }
 
 #[test]

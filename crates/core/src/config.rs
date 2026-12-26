@@ -83,6 +83,10 @@ pub struct NotificationSettings {
     pub ci_failed: bool,
     /// CI passed.
     pub ci_passed: bool,
+    /// A workflow outside a PR failed.
+    pub action_failed: bool,
+    /// A workflow outside a PR passed.
+    pub action_passed: bool,
 }
 
 impl Default for NotificationSettings {
@@ -93,6 +97,8 @@ impl Default for NotificationSettings {
             needs_attention: true,
             ci_failed: true,
             ci_passed: true,
+            action_failed: true,
+            action_passed: false,
         }
     }
 }

@@ -474,6 +474,19 @@ impl GitHubClient {
         self.list(url, ListShape::Array).await
     }
 
+    /// Fetches the latest 30 runs across all events, without following pagination.
+    pub async fn actions(&self, owner: &str, repo: &str) -> Result<Vec<WorkflowRun>, GitHubError> {
+        #[derive(serde::Deserialize)]
+        struct Page {
+            workflow_runs: Vec<WorkflowRun>,
+        }
+        let mut url = self.repo(owner, repo)?;
+        append_path(&mut url, "actions");
+        append_path(&mut url, "runs");
+        url.query_pairs_mut().append_pair("per_page", "30");
+        Ok(self.get::<Page>(url).await?.workflow_runs)
+    }
+
     /// Fetches workflow runs for a commit.
     pub async fn runs(
         &self,

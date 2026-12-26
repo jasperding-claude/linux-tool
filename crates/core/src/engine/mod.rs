@@ -43,6 +43,9 @@ enum Purpose {
         ticket: u64,
     },
     User,
+    Actions {
+        repo: RepoId,
+    },
     Pulls {
         repo: RepoId,
     },
@@ -53,7 +56,6 @@ enum Purpose {
     },
     Jobs {
         repo: RepoId,
-        number: u64,
         wanted: JobsWanted,
     },
     Log {
@@ -81,7 +83,8 @@ impl Purpose {
     fn repo(&self) -> Option<&RepoId> {
         match self {
             Self::OwnedRepos | Self::User | Self::AvailableRepos { .. } => None,
-            Self::Pulls { repo }
+            Self::Actions { repo }
+            | Self::Pulls { repo }
             | Self::Runs { repo, .. }
             | Self::Jobs { repo, .. }
             | Self::Log { repo, .. } => Some(repo),
@@ -93,6 +96,7 @@ impl Purpose {
             Self::User => Request::User,
             Self::OwnedRepos => Request::OwnedRepos,
             Self::AvailableRepos { .. } => Request::AvailableRepos,
+            Self::Actions { repo } => Request::Actions { repo: repo.clone() },
             Self::Pulls { repo } => Request::Pulls { repo: repo.clone() },
             Self::Runs { repo, sha, .. } => Request::Runs {
                 repo: repo.clone(),
@@ -136,7 +140,7 @@ pub struct Engine {
     discovery: Option<DiscoveryPoll>,
     only_mine: bool,
     repos: Vec<RepoState>,
-    detail: Option<(RepoId, u64)>,
+    detail: Option<(RepoId, DetailTarget)>,
     paused_until: Option<DateTime<Utc>>,
     quota: Option<RateLimitInfo>,
     last_id: u64,
@@ -236,9 +240,11 @@ impl Engine {
                     }
                 }
             }
-            Command::OpenDetail { repo, number } => {
-                self.detail = Some((repo.clone(), number));
-                self.enqueue_jobs(&repo, number);
+            Command::OpenDetail { repo, target } => {
+                self.detail = Some((repo.clone(), target));
+                if self.paused_until.is_none() && matches!(self.auth, Auth::Valid { .. }) {
+                    self.enqueue_jobs(&repo, Some(target));
+                }
             }
             Command::CloseDetail => self.detail = None,
             Command::FetchLog {
@@ -412,6 +418,20 @@ impl Engine {
                 effects.push(Effect::DeliverRepos { ticket, result });
             }
             Purpose::User => self.apply_user(now, result),
+            Purpose::Actions { repo } => {
+                let result = expect(result, |response| match response {
+                    Response::Actions(runs) => Some(runs),
+                    _ => None,
+                });
+                let fresh = result.is_ok();
+                if let Some(state) = self.repo_mut(&repo) {
+                    state.set_actions(result);
+                    if fresh {
+                        self.enqueue_jobs(&repo, None);
+                    }
+                }
+                self.arrived(&repo, id);
+            }
             Purpose::Pulls { repo } => {
                 let result = expect(result, |response| match response {
                     Response::Pulls(pulls) => Some(pulls),
@@ -440,7 +460,7 @@ impl Engine {
                 match result {
                     Ok(runs) => {
                         state.set_runs(number, &sha, &runs);
-                        self.enqueue_jobs(&repo, number);
+                        self.enqueue_jobs(&repo, Some(DetailTarget::Pr(number)));
                     }
                     Err(error) => {
                         state.set_runs_error(number, &error);
@@ -449,26 +469,13 @@ impl Engine {
                 }
                 self.arrived(&repo, id);
             }
-            Purpose::Jobs {
-                repo,
-                number,
-                wanted,
-            } => {
+            Purpose::Jobs { repo, wanted } => {
                 let result = expect(result, |response| match response {
                     Response::Jobs(jobs) => Some(jobs),
                     _ => None,
                 });
                 if let Some(state) = self.repo_mut(&repo) {
-                    match result {
-                        Ok(jobs) => state.set_jobs(number, &wanted, Ok(jobs)),
-                        Err(error) => {
-                            state.set_jobs(number, &wanted, Err(&error));
-                            // A run can be deleted between the two requests.
-                            if error != GitHubError::NotFound {
-                                state.note_error(error);
-                            }
-                        }
-                    }
+                    state.set_jobs(&wanted, result);
                 }
                 self.arrived(&repo, id);
             }
@@ -591,34 +598,27 @@ impl Engine {
         }
     }
 
-    fn enqueue_jobs(&mut self, repo: &RepoId, number: u64) {
-        let detail_open = self
+    fn enqueue_jobs(&mut self, repo: &RepoId, target: Option<DetailTarget>) {
+        let detail = self
             .detail
             .as_ref()
-            .is_some_and(|(id, open)| id == repo && *open == number);
-        let Some(state) = self.repos.iter().find(|state| state.id == *repo) else {
+            .filter(|(id, _)| id == repo)
+            .map(|(_, open)| *open);
+        let Some(state) = self.repo_mut(repo) else {
             return;
         };
-        for wanted in state.jobs_wanted(number, detail_open) {
+        for wanted in state.jobs_wanted(target, detail) {
             let same = |purpose: &Purpose| {
                 matches!(purpose, Purpose::Jobs { repo: other, wanted: pending, .. }
                     if other == repo
                         && pending.run_id == wanted.run_id
-                        && pending.attempt == wanted.attempt
-                        && pending.is_final == wanted.is_final)
+                        && pending.attempt == wanted.attempt)
             };
             let pending = self.queue.iter().any(|(_, purpose)| same(purpose))
                 || self.in_flight.values().any(same);
             if !pending {
                 let repo = repo.clone();
-                self.enqueue(
-                    &repo.clone(),
-                    Purpose::Jobs {
-                        repo,
-                        number,
-                        wanted,
-                    },
-                );
+                self.enqueue(&repo.clone(), Purpose::Jobs { repo, wanted });
             }
         }
     }
@@ -675,15 +675,22 @@ impl Engine {
                 self.queue.push_back((id, Purpose::OwnedRepos));
             }
         }
+        let mut actions = Vec::new();
         for index in 0..self.repos.len() {
             let Some(scope) = self.repos[index].start_if_due(now) else {
                 continue;
             };
             let repo = self.repos[index].id.clone();
+            if scope == Scope::Full || self.repos[index].actions_active() {
+                actions.push(repo.clone());
+            }
             match scope {
                 Scope::Full => self.enqueue(&repo.clone(), Purpose::Pulls { repo }),
                 Scope::Active => self.enqueue_runs(&repo, scope),
             }
+        }
+        for repo in actions {
+            self.enqueue(&repo.clone(), Purpose::Actions { repo });
         }
     }
 
@@ -697,12 +704,7 @@ impl Engine {
         for repo in &mut self.repos {
             if repo.round_is_done() {
                 let events = repo.finish_round(now, &filter, low_quota);
-                effects.extend(events.into_iter().map(|event| {
-                    Effect::Notify(Notification {
-                        repo: repo.id.clone(),
-                        event,
-                    })
-                }));
+                effects.extend(events.into_iter().map(Effect::Notify));
             }
         }
     }

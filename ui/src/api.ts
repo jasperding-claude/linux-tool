@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Alert, AppState, AvailableRepos, History, JobLink, MachineState, JobLog, RepoId, Settings } from './types';
+import type { Alert, AppState, AvailableRepos, DetailTarget, History, JobLink, MachineState, JobLog, RepoId, Settings } from './types';
 
 export const appVersion = () => invoke<string>('app_version');
 export const getState = () => invoke<AppState>('get_state');
@@ -12,8 +12,8 @@ export const addRepos = (repos: RepoId[]) => invoke<void>('add_repos', { repos }
 export const removeRepo = (repo: RepoId) => invoke<void>('remove_repo', { repo });
 export const updateSettings = (settings: Settings) => invoke<void>('update_settings', { settings });
 export const refresh = () => invoke<void>('refresh');
-export const openPrDetail = (repo: RepoId, number: number) => invoke<void>('open_pr_detail', { repo, number });
-export const closePrDetail = () => invoke<void>('open_pr_detail', {});
+export const openDetail = (repo: RepoId, target: DetailTarget) => invoke<void>('open_detail', { repo, target });
+export const closeDetail = () => invoke<void>('open_detail', {});
 export const getJobLog = (repo: RepoId, jobId: number) => invoke<JobLog>('get_job_log', { repo, jobId });
 export const openOnGitHub = (url: string) => invoke<void>('open_on_github', { url });
 export const sendTestNotification = () => invoke<void>('send_test_notification');
