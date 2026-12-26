@@ -19,7 +19,7 @@
 ## 没有 macOS 机器时
 GitHub 可能一直分配不到 macOS 机器，任务会在排队约 15 分钟后被取消，Release 也就不会创建。可选的办法：
 
-- **自建 runner**：把一台 Mac 注册为本仓库的 runner，再把仓库变量 `MACOS_RUNNER` 设为它的标签。公开仓库使用自建 runner 有风险，请先阅读 GitHub 的说明，并禁止外部 PR 触发。
+- **自建 runner**：把一台 Mac 注册为本仓库的 runner，再把仓库变量 `MACOS_RUNNER` 设为它的标签。也可以在手动运行工作流时填写标签。机器上已装有 mise 时会直接使用，不再下载。公开仓库使用自建 runner 有风险，请先阅读 GitHub 的说明，并禁止外部 PR 触发。
 - **本机构建**：在 Mac 上分别构建两种芯片的安装包，再与工作流 Artifacts 中的 agent 压缩包放进同一个空目录：
 
   ```bash
